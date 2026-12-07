@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use haparchida-ifc-json in research or AEC data pipelines, please cite it using the metadata below."
-title: "haparchida-ifc-json"
+title: "haparchida-ifc-json: OpenBIM IFC Converter with Vendor-Neutral Parameters & Bidirectional Audit"
 type: software
 version: "0.2.0"
 date-released: "2026-12-07"
