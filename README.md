@@ -1,5 +1,7 @@
 # IFC to AI-Readable JSON & Markdown (`haparchida-ifc-json`)
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24953387.svg)](https://doi.org/10.5281/zenodo.24953387)
+
 A local-first, deterministic command-line converter that transforms **IFC (Industry Foundation Classes / OpenBIM)** files into **AI-readable JSON** (dual-track: **AI-Compact Flat JSON** + **Light/Strict `ifcJSON`**), automated **cross-comparison diff reports** (with LLM-ready adjudication payloads to catch conversion losses), and structured **Markdown** summaries.
 
 > **Status: version 0.2.0 (early release).** Developed with AI assistance. It passes 17 automated tests on synthetic IFC2x3 and IFC4 models (including vendor-neutral parameter injection and bidirectional round-trip auditing), and three public IFC models (FZK-Haus, Duplex Apartment, Schependomlaan) convert and rebuild with 0 EXPRESS schema errors and lossless round-trip verdicts, all with Python 3.13 on macOS. Windows and Linux have not been tested yet. Licensed under **Apache-2.0** (see [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)).
@@ -139,6 +141,6 @@ The converter uses IfcOpenShell (`LGPL-3.0-or-later`), installed separately and 
 
 ## Citation, Security & Contributing
 
-- **Citation:** use GitHub's **Cite this repository** button (based on [`CITATION.cff`](CITATION.cff)).
+- **Citation:** use GitHub's **Cite this repository** button (based on [`CITATION.cff`](CITATION.cff)), or cite via Zenodo Concept DOI [`10.5281/zenodo.24953387`](https://doi.org/10.5281/zenodo.24953387) (version `0.2.0`: [`10.5281/zenodo.24953388`](https://doi.org/10.5281/zenodo.24953388)).
 - **Security & privacy reporting:** see [`SECURITY.md`](SECURITY.md).
 - **Issues & contributions:** bug reports and pull requests are welcome through GitHub Issues. Please never attach confidential models; reproduce the problem with a synthetic model (see `tests/fixtures_ifc.py`) or a public one. Run `pytest` before opening a pull request.

@@ -5,6 +5,14 @@ type: software
 version: "0.2.0"
 date-released: "2026-12-07"
 license: "Apache-2.0"
+doi: "10.5281/zenodo.24953387"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24953387"
+    description: "Concept DOI: all versions, resolves to the latest version."
+  - type: doi
+    value: "10.5281/zenodo.24953388"
+    description: "Versioned DOI for version 0.2.0."
 authors:
   - family-names: "Won"
     given-names: "Sunnam"

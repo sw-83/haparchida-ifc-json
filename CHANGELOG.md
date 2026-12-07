@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### Added
+- Recorded Zenodo Concept DOI (`10.5281/zenodo.24953387`) and version `0.2.0` DOI (`10.5281/zenodo.24953388`) in `CITATION.cff` and `README.md`.
+
 ## 0.2.0 (2026-12-07)
 
 Expanded native IFC parameter coverage, added a vendor-neutral parameter layer (`neutral_params.py` + `--params`), and upgraded reverse checking into an 11-dimension **bidirectional audit**. Passes 17 automated tests on synthetic IFC2x3 and IFC4 models and verified on FZK-Haus (`IFC4`) and Duplex Apartment (`IFC2X3`).
