@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "haparchida-ifc-json"
+version = "0.2.0"
+description = "Local-first deterministic converter turning IFC (OpenBIM) files into AI-readable compact JSON, strict ifcJSON, vendor-neutral parameters, bidirectional reverse audit, and Markdown."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.10"
+dependencies = [
+    "ifcopenshell>=0.8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+ifc-json = "ifc_json.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["ifc_json*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

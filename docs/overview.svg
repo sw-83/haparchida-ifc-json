@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 952" width="1600" height="952" role="img" aria-labelledby="ttl dsc">
+<title id="ttl">haparchida-ifc-json at a glance</title>
+<desc id="dsc">An IFC model is parsed with IfcOpenShell, elements are classified by discipline, optional vendor-neutral parameters are applied, and storeys are sliced. Three JSON tracks (compact, light ifcJSON, strict ifcJSON) and a manifest are written and compared with each other. A Markdown atlas, RAG chunks and a graph follow. A bidirectional round-trip audit rebuilds an IFC file from the JSON alone and checks both native IFC preservation and neutral parameter sync. Every step can be switched off with a flag. Dashed blue shapes are optional; dotted shapes are planned.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#495057"/></marker>
+<style>
+text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;fill:#1f2937}
+.title{font-size:28px;font-weight:700}
+.sub{font-size:15px;fill:#4b5563}
+.h{font-size:13px;font-weight:700;fill:#6b7280;letter-spacing:.08em}
+.t{font-size:14.5px;font-weight:700}
+.tb{font-size:16px;font-weight:700}
+.s{font-size:13px;fill:#4b5563}
+.s2{font-size:12px;fill:#4b5563}
+.x{font-size:12px;fill:#6b7280}
+.flag{font-size:11.5px;fill:#6b7280}
+.badge{font-size:13px;font-weight:700;fill:#fff}
+.file{fill:#fff;stroke:#868e96;stroke-width:1.8}
+.req{fill:#edf2ff;stroke:#3b5bdb;stroke-width:1.8}
+.opt{fill:#fff;stroke:#3b5bdb;stroke-width:1.8;stroke-dasharray:7 5}
+.exp{fill:#fff4e6;stroke:#e8590c;stroke-width:2}
+.plan{fill:#f8f9fa;stroke:#868e96;stroke-width:1.8;stroke-dasharray:2 4}
+.rule{fill:#f8f9fa;stroke:#868e96;stroke-width:1.8}
+.out{fill:#ebfbee;stroke:#2b8a3e;stroke-width:1.8}
+.outopt{fill:#ebfbee;stroke:#2b8a3e;stroke-width:1.8;stroke-dasharray:7 5}
+.ar{stroke:#495057;stroke-width:2;fill:none}
+.aropt{stroke:#495057;stroke-width:1.8;stroke-dasharray:6 4;fill:none}
+</style></defs>
+<rect width="1600" height="952" fill="#ffffff"/>
+<text x="40" y="46" class="title">haparchida-ifc-json at a glance</text>
+<text x="40" y="74" class="sub">Converts IFC and optional vendor-neutral parameters into AI-readable JSON and Markdown, compares tracks and runs a bidirectional round-trip audit.</text>
+<rect x="975" y="30" width="24" height="15" rx="3" class="req"/>
+<text x="1007" y="43" class="x">default step (can be switched off)</text>
+<rect x="1248" y="30" width="24" height="15" rx="3" class="opt"/>
+<text x="1280" y="43" class="x">optional (--params)</text>
+<rect x="1455.8" y="30" width="24" height="15" rx="3" class="plan"/>
+<text x="1487.8" y="43" class="x">planned</text>
+<text x="40" y="118" class="h">INPUT</text>
+<text x="330" y="118" class="h">PIPELINE</text>
+<text x="330" y="134" class="x">runs in this order</text>
+<text x="930" y="118" class="h">OUTPUT</text>
+<text x="930" y="134" class="x">written to -o &lt;folder&gt;</text>
+<rect x="40" y="156" width="250" height="112" rx="10" class="file"/>
+<text x="54" y="183" class="t">Your IFC model</text>
+<text x="54" y="204" class="s">IFC2X3, IFC4 or IFC4X3 file</text>
+<text x="54" y="224" class="s">site, building, storeys, spaces,</text>
+<text x="54" y="244" class="s">elements, Psets/Qtos, materials</text>
+<rect x="40" y="288" width="250" height="112" rx="10" class="opt"/>
+<text x="54" y="315" class="t">Neutral parameters</text>
+<text x="276" y="315" class="x" text-anchor="end">optional</text>
+<text x="54" y="336" class="s">JSON, YAML or CSV (--params)</text>
+<text x="54" y="356" class="s">add or override BIM parameters</text>
+<text x="54" y="376" class="s">sync_to_ifc: true or JSON-only</text>
+<rect x="330" y="156" width="520" height="62" rx="10" class="req"/>
+<circle cx="354" cy="187" r="13" fill="#3b5bdb"/>
+<text x="354" y="192" class="badge" text-anchor="middle">1</text>
+<text x="378" y="182" class="t">Open and parse</text>
+<text x="378" y="203" class="s2">IfcOpenShell: schema, units, tree, attributes, Psets/Qtos, material props, docs</text>
+<text x="836" y="182" class="flag" text-anchor="end">--geometry none|placement|bbox</text>
+<path d="M590,218 V239" class="ar" marker-end="url(#ah)"/>
+<rect x="330" y="240" width="520" height="62" rx="10" class="req"/>
+<circle cx="354" cy="271" r="13" fill="#3b5bdb"/>
+<text x="354" y="276" class="badge" text-anchor="middle">2</text>
+<text x="378" y="266" class="t">Classify, inject and slice</text>
+<text x="378" y="287" class="s2">disciplines (Fachplaner), optional --params rules, then one JSON slice per storey</text>
+<text x="836" y="266" class="flag" text-anchor="end">off: --no-slice-storeys</text>
+<path d="M590,302 V323" class="ar" marker-end="url(#ah)"/>
+<rect x="930" y="240" width="630" height="58" rx="10" class="out"/>
+<text x="944" y="264" class="t">storeys_json/</text>
+<text x="944" y="284" class="s2">one slice per storey, plus model-wide and unassigned elements</text>
+<path d="M850,271 H928" class="ar" marker-end="url(#ah)"/>
+<rect x="330" y="324" width="520" height="62" rx="10" class="req"/>
+<circle cx="354" cy="355" r="13" fill="#3b5bdb"/>
+<text x="354" y="360" class="badge" text-anchor="middle">3</text>
+<text x="378" y="350" class="t">Write the JSON tracks</text>
+<text x="378" y="371" class="s2">compact JSON (+ neutral params), light ifcJSON-4, strict ifcJSON-4, manifest</text>
+<text x="836" y="350" class="flag" text-anchor="end">--profile all|compact|light|strict</text>
+<path d="M590,386 V407" class="ar" marker-end="url(#ah)"/>
+<rect x="930" y="324" width="630" height="76" rx="10" class="out"/>
+<text x="944" y="348" class="t">JSON tracks</text>
+<text x="944" y="368" class="s2">00_manifest.json: schema, units, tree, vocabulary, material &amp; neutral params, coverage</text>
+<text x="944" y="386" class="s2">&lt;slug&gt;.compact.json, &lt;slug&gt;.ifcjson.light.json, &lt;slug&gt;.ifcjson.strict.json</text>
+<path d="M850,355 H928" class="ar" marker-end="url(#ah)"/>
+<rect x="330" y="408" width="520" height="62" rx="10" class="req"/>
+<circle cx="354" cy="439" r="13" fill="#3b5bdb"/>
+<text x="354" y="444" class="badge" text-anchor="middle">4</text>
+<text x="378" y="434" class="t">Compare the tracks</text>
+<text x="378" y="455" class="s2">coverage, properties (override-aware), materials, relations; prompt per diff</text>
+<text x="836" y="434" class="flag" text-anchor="end">off: --no-compare</text>
+<path d="M590,470 V491" class="ar" marker-end="url(#ah)"/>
+<rect x="930" y="408" width="630" height="58" rx="10" class="out"/>
+<text x="944" y="432" class="t">Comparison</text>
+<text x="944" y="452" class="s2">&lt;slug&gt;.comparison_diff.json and &lt;slug&gt;.comparison_diff.md</text>
+<path d="M850,439 H928" class="ar" marker-end="url(#ah)"/>
+<rect x="330" y="492" width="520" height="62" rx="10" class="req"/>
+<circle cx="354" cy="523" r="13" fill="#3b5bdb"/>
+<text x="354" y="528" class="badge" text-anchor="middle">5</text>
+<text x="378" y="518" class="t">Atlas, chunks and graph</text>
+<text x="378" y="539" class="s2">Markdown atlas, RAG chunks (+ neutral params), BOT-aligned graph</text>
+<path d="M590,554 V575" class="ar" marker-end="url(#ah)"/>
+<rect x="930" y="492" width="630" height="76" rx="10" class="out"/>
+<text x="944" y="516" class="t">Atlas, chunks, graph</text>
+<text x="944" y="536" class="s2">00_Model_Overview.md, storeys/, disciplines/ (EN/DE), schedules/, &lt;slug&gt;.chunks.jsonl</text>
+<text x="944" y="554" class="s2">_graph/nodes.csv and _graph/edges.csv</text>
+<path d="M850,523 H928" class="ar" marker-end="url(#ah)"/>
+<rect x="330" y="576" width="520" height="62" rx="10" class="req"/>
+<circle cx="354" cy="607" r="13" fill="#3b5bdb"/>
+<text x="354" y="612" class="badge" text-anchor="middle">6</text>
+<text x="378" y="602" class="t">Bidirectional round-trip audit</text>
+<text x="378" y="623" class="s2">rebuild IFC from JSON; check native IFC (10 dims) + neutral sync &amp; isolation</text>
+<text x="836" y="602" class="flag" text-anchor="end">off: --no-roundtrip-audit</text>
+<rect x="930" y="576" width="630" height="76" rx="10" class="out"/>
+<text x="944" y="600" class="t">Bidirectional round-trip audit</text>
+<text x="944" y="620" class="s2">&lt;slug&gt;.reconstructed.ifc, &lt;slug&gt;.roundtrip_audit.json/.md, &lt;slug&gt;.roundtrip_errors.jsonl</text>
+<text x="944" y="638" class="s2">verdict: PASS_SEMANTIC_LOSSLESS / PASS_BIDIRECTIONAL_LOSSLESS or NEEDS_CONVERTER_REVIEW</text>
+<path d="M850,607 H928" class="ar" marker-end="url(#ah)"/>
+<path d="M290,187 H328" class="ar" marker-end="url(#ah)"/>
+<path d="M290,344 H308 V271 H328" class="aropt" marker-end="url(#ah)"/>
+<rect x="40" y="716" width="490" height="176" rx="12" class="req"/>
+<text x="58" y="746" class="tb">Checks built in</text>
+<text x="58" y="778" class="s">• the manifest accounts for every STEP entity &amp; neutral vocab</text>
+<text x="58" y="802" class="s">• three JSON tracks compared (override-aware)</text>
+<text x="58" y="826" class="s">• bidirectional round trip: EXPRESS validation, attributes, storeys,</text>
+<text x="72" y="850" class="s">Psets/Qtos, materials &amp; thicknesses, relations + neutral sync</text>
+<text x="58" y="874" class="s">• FZK-Haus, Duplex Apartment and Schependomlaan pass</text>
+<rect x="555" y="716" width="490" height="176" rx="12" class="rule"/>
+<text x="573" y="746" class="tb">Privacy and network</text>
+<text x="573" y="778" class="s">• no network while converting (the benchmark script downloads)</text>
+<text x="573" y="802" class="s">• no LLM calls; review prompts in the outputs are for you</text>
+<text x="573" y="826" class="s">• strict ifcJSON keeps owner history (persons, organizations)</text>
+<text x="573" y="850" class="s">• property values are copied as they are, e.g. COBie contacts</text>
+<text x="573" y="874" class="s">• check the outputs before you share them</text>
+<rect x="1070" y="716" width="490" height="176" rx="12" class="plan"/>
+<text x="1088" y="746" class="tb">In the haparchida series</text>
+<text x="1544" y="746" class="x" text-anchor="end">planned</text>
+<text x="1088" y="778" class="s">• works on its own today</text>
+<text x="1088" y="802" class="s">• planned: write a card file with storeys, elevations and</text>
+<text x="1102" y="826" class="s">rooms, and read a project registry back (--context), both</text>
+<text x="1102" y="850" class="s">through the haparchida-aec-orchestrator hub</text>
+<text x="1088" y="874" class="s">• the hub is not released yet</text>
+<text x="40" y="926" class="x">All options: ifc-json --help. IfcOpenShell (LGPL-3.0-or-later) is installed separately and used unmodified.</text>
+</svg>
