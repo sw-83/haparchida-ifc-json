@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Phase 2 & 3 tests: storey slicing, discipline (Fachplaner) Markdown, RAG chunks, and BOT CSV graph."""
+"""Tests: storey slicing, discipline (Fachplaner) Markdown, RAG chunks, and BOT CSV graph."""
 
 from __future__ import annotations
 

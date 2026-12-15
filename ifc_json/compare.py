@@ -7,49 +7,15 @@ produces an LLM-ready adjudication queue so an LLM can assist in diagnosing edge
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
-
-_SEMANTIC_CORE_PREFIXES = (
-    "IfcWall",
-    "IfcDoor",
-    "IfcWindow",
-    "IfcSlab",
-    "IfcRoof",
-    "IfcBeam",
-    "IfcColumn",
-    "IfcStair",
-    "IfcRamp",
-    "IfcRailing",
-    "IfcCurtainWall",
-    "IfcPlate",
-    "IfcMember",
-    "IfcFooting",
-    "IfcPile",
-    "IfcCovering",
-    "IfcOpeningElement",
-    "IfcBuildingElementProxy",
-    "IfcFurnishingElement",
-    "IfcFurniture",
-    "IfcFlow",
-    "IfcDistribution",
-    "IfcSpace",
-    "IfcBuildingStorey",
-    "IfcBuilding",
-    "IfcSite",
-    "IfcProject",
-    "IfcSystem",
-    "IfcZone",
-)
+from .scope import is_compact_class
 
 
-def _is_semantic_target(ifc_type: str) -> bool:
-    if ifc_type.startswith("IfcRel") or ifc_type.endswith("Properties"):
-        return False
-    if ifc_type.endswith("Type") or ifc_type.endswith("Style"):
-        return True
-    return ifc_type.startswith(_SEMANTIC_CORE_PREFIXES)
+def _is_semantic_target(ifc_type: str, schema: str | None = None) -> bool:
+    """True when strict ifcJSON objects of this class must appear in compact JSON (see `scope`)."""
+    return is_compact_class(ifc_type, schema)
 
 
 def _unwrap_ifcjson_scalar(val: Any) -> Any:
@@ -91,8 +57,8 @@ def _extract_strict_pset_map(strict_doc: dict[str, Any]) -> dict[str, dict[str, 
                 if o_gid:
                     el_to_type[o_gid] = t_gid
 
-    # Map element_gid -> psets via IfcRelDefinesByProperties
-    el_psets: dict[str, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(dict))
+    # Map element_gid -> property definitions via IfcRelDefinesByProperties
+    el_pdefs: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in strict_doc.get("data", []):
         if item.get("type") == "IfcRelDefinesByProperties":
             pdef = item.get("relatingPropertyDefinition")
@@ -102,13 +68,37 @@ def _extract_strict_pset_map(strict_doc: dict[str, Any]) -> dict[str, dict[str, 
             for rel_obj in item.get("relatedObjects") or []:
                 o_gid = rel_obj.get("ref") if isinstance(rel_obj, dict) else None
                 if o_gid:
-                    _ingest_pset_or_qto(pdef_obj, el_psets[o_gid])
+                    el_pdefs[o_gid].append(pdef_obj)
 
-    # Merge type-inherited psets into elements (direct wins on collision)
+    # Same rule as the parser: property sets that share a name on one element are never merged;
+    # each copy is keyed `<Name> #<GlobalId>`.
+    el_psets: dict[str, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(dict))
+    el_duplicated: dict[str, dict[str, set[str]]] = defaultdict(dict)
+    for o_gid, pdefs in el_pdefs.items():
+        name_count = Counter(p.get("name") for p in pdefs if p.get("name"))
+        for pdef_obj in pdefs:
+            name = pdef_obj.get("name")
+            if name and name_count[name] > 1:
+                key = f"{name} #{pdef_obj.get('globalId')}"
+                tmp: dict[str, dict[str, Any]] = defaultdict(dict)
+                _ingest_pset_or_qto(pdef_obj, tmp)
+                el_psets[o_gid][key] = dict(tmp.get(name, {}))
+                el_duplicated[o_gid].setdefault(name, set()).update(tmp.get(name, {}).keys())
+            else:
+                _ingest_pset_or_qto(pdef_obj, el_psets[o_gid])
+
+    # Merge type-inherited psets into elements (direct wins on collision). For a duplicated name
+    # the type's values stay under the plain name, without the keys the copies already hold.
     for o_gid, t_gid in el_to_type.items():
         for pname, pdict in type_psets.get(t_gid, {}).items():
+            direct_keys = el_duplicated.get(o_gid, {}).get(pname)
             for k, v in pdict.items():
+                if direct_keys is not None and k in direct_keys:
+                    continue
                 el_psets[o_gid][pname].setdefault(k, v)
+    for o_gid in list(el_psets):
+        for pname in [n for n, d in el_psets[o_gid].items() if not d]:
+            del el_psets[o_gid][pname]
 
     return el_psets
 
@@ -230,7 +220,8 @@ def compare_outputs(
 
     # 1. Entity coverage parity (strict -> compact & light)
     strict_semantic_gids = {
-        gid for gid, obj in strict_by_gid.items() if _is_semantic_target(obj.get("type", ""))
+        gid for gid, obj in strict_by_gid.items()
+        if _is_semantic_target(obj.get("type", ""), compact_doc.get("schema"))
     }
     for gid in sorted(strict_semantic_gids):
         s_obj = strict_by_gid[gid]

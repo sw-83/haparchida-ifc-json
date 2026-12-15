@@ -1,0 +1,238 @@
+{
+  "schema": "haparchida.vocab/1",
+  "note": "English canonical values for haparchida.card/1 claims. Aliases are matched after normalize_text() (NFKC, camelCase split, lower case, umlaut and eszett folding, punctuation to spaces). Raw text is always kept in the claim's raw field; aliases never replace it.",
+  "status": {
+    "enum": ["wip", "shared", "published", "archived", "unknown"],
+    "aliases": {
+      "wip": ["wip", "work in progress", "in progress", "in bearbeitung", "vorabzug", "draft", "preliminary", "vorlaeufig", "in arbeit", "en cours", "onderhanden", "in lavorazione"],
+      "shared": ["shared", "geteilt", "zur pruefung", "in pruefung", "zur freigabe", "for review", "review", "for coordination", "coordination", "koordination", "abgestimmt", "for information", "zur information", "zur abstimmung", "partage", "gedeeld", "condiviso", "compartido"],
+      "published": ["published", "freigegeben", "genehmigt", "approved", "final", "veroeffentlicht", "released", "for construction", "issued for construction", "ausfuehrung", "zur ausfuehrung", "ausfuehrungsreif", "fuer ausfuehrung", "publie", "bon pour execution", "gepubliceerd", "definitief", "pubblicato", "publicado"],
+      "archived": ["archived", "archiviert", "superseded", "ersetzt", "ungueltig", "obsolete", "abgelegt", "withdrawn", "zurueckgezogen", "archive", "gearchiveerd", "archiviato", "archivado"]
+    }
+  },
+  "suitability": {
+    "pattern": "^(S[0-7]|A[1-9][0-9]?|B[1-9][0-9]?|CR)$",
+    "status_by_prefix": {"S0": "wip", "S": "shared", "A": "published", "B": "published", "CR": "published"},
+    "note": "S0 = work in progress; S1-S7 = shared; A and B codes = published (authorized / partially authorized); CR = as-constructed record. Status derived from a suitability code is a derived claim."
+  },
+  "discipline": {
+    "enum": ["architecture", "structural", "mep", "mechanical", "electrical", "plumbing", "fire_safety", "building_physics", "civil", "landscape", "facade", "interior", "surveying", "facilities_management", "bim_coordination", "project_management", "general", "unknown"],
+    "hierarchy": {"mechanical": "mep", "electrical": "mep", "plumbing": "mep"},
+    "aliases": {
+      "architecture": ["architecture", "architektur", "objektplanung", "architect", "architekt", "arch", "arc"],
+      "structural": ["structural", "structure", "structural engineering", "tragwerk", "tragwerksplanung", "statik", "str"],
+      "mep": ["mep", "tga", "technische gebaeudeausruestung", "haustechnik", "building services", "hls", "mep tga"],
+      "mechanical": ["mechanical", "hvac", "heizung", "lueftung", "heating and ventilation", "klima"],
+      "electrical": ["electrical", "elektro", "elektrotechnik", "elt"],
+      "plumbing": ["plumbing", "sanitaer", "sanitary", "public health"],
+      "fire_safety": ["fire safety", "fire", "fire protection", "brandschutz", "brandschutzplanung", "fir", "bsk"],
+      "building_physics": ["building physics", "bauphysik", "phy"],
+      "civil": ["civil", "civil engineering", "tiefbau", "civ", "site civil"],
+      "landscape": ["landscape", "landscape architecture", "landschaft", "landschaftsarchitektur", "freianlagen", "lan"],
+      "facade": ["facade", "fassade", "fassadenplanung", "fac"],
+      "interior": ["interior", "interior design", "innenarchitektur", "interior furniture", "furniture", "moebel"],
+      "surveying": ["surveying", "survey", "surveyor", "vermessung"],
+      "facilities_management": ["facilities management", "facility management", "gebaeudemanagement"],
+      "bim_coordination": ["bim coordination", "bim management", "bim"],
+      "project_management": ["project management", "projektsteuerung", "projektmanagement", "pm"],
+      "general": ["general", "allgemein", "other", "sonstiges", "documentation", "gen"]
+    }
+  },
+  "role_code_tables": {
+    "generic": {
+      "note": "Single-letter ISO 19650 role codes that mean the same in common national annexes. Ambiguous letters (B, F, ...) are left out; use uk_na_2018 or a project override for them.",
+      "codes": {"A": "architecture", "S": "structural", "M": "mechanical", "E": "electrical", "P": "plumbing", "H": "mechanical", "C": "civil", "L": "landscape"}
+    },
+    "uk_na_2018": {
+      "note": "BS EN ISO 19650-2:2018 UK National Annex role codes mapped to disciplines. Codes for non-design roles (K client, Q quantity surveyor, T town planner, W contractor, X subcontractor, Y specialist) have no discipline and are left out.",
+      "codes": {"A": "architecture", "B": "surveying", "C": "civil", "D": "civil", "E": "electrical", "F": "facilities_management", "G": "surveying", "H": "mechanical", "I": "interior", "L": "landscape", "M": "mechanical", "P": "plumbing", "S": "structural", "Z": "general"}
+    },
+    "de_din_spec_91391": {
+      "note": "German DIN SPEC 91391 / DIN EN ISO 19650-2 common discipline role codes.",
+      "codes": {"A": "architecture", "S": "structural", "T": "mep", "H": "mechanical", "E": "electrical", "P": "plumbing", "F": "fire_safety", "B": "building_physics", "C": "civil", "L": "landscape", "I": "interior", "G": "surveying", "M": "facilities_management", "Z": "general"}
+    },
+    "at_oenorm_a6241": {
+      "note": "Austrian OENORM A 6241 / OENORM EN ISO 19650-2 discipline role codes.",
+      "codes": {"A": "architecture", "S": "structural", "T": "mep", "H": "mechanical", "E": "electrical", "P": "plumbing", "B": "fire_safety", "C": "civil", "L": "landscape", "V": "surveying", "F": "facilities_management", "Z": "general"}
+    },
+    "ch_sia_2051": {
+      "note": "Swiss SIA 2051 / SN EN ISO 19650-2 discipline role codes.",
+      "codes": {"A": "architecture", "B": "structural", "H": "mechanical", "L": "mechanical", "K": "mechanical", "S": "plumbing", "E": "electrical", "G": "mep", "F": "fire_safety", "P": "building_physics", "C": "civil", "U": "landscape", "I": "interior", "V": "surveying", "M": "facilities_management", "Z": "general"}
+    },
+    "fr_xp_p07_150": {
+      "note": "French XP P07-150 / NF EN ISO 19650-2 discipline role codes (3-letter French codes plus generic single-letter fallback).",
+      "codes": {"ARC": "architecture", "STR": "structural", "CVC": "mechanical", "ELE": "electrical", "PLO": "plumbing", "SSI": "fire_safety", "THM": "building_physics", "VRD": "civil", "PAY": "landscape", "FAC": "facade", "INT": "interior", "GEO": "surveying", "EXP": "facilities_management", "BIM": "bim_coordination", "GEN": "general", "A": "architecture", "S": "structural", "M": "mechanical", "E": "electrical", "P": "plumbing", "C": "civil", "L": "landscape"}
+    },
+    "nl_ils": {
+      "note": "Dutch BIM Basis ILS / NEN-EN-ISO 19650-2 discipline role codes.",
+      "codes": {"A": "architecture", "C": "structural", "W": "mechanical", "E": "electrical", "S": "plumbing", "B": "fire_safety", "F": "building_physics", "G": "civil", "L": "landscape", "I": "interior", "M": "facilities_management", "Z": "general"}
+    }
+  },
+  "document_type": {
+    "enum": ["model", "drawing", "report", "schedule", "specification", "calculation", "correspondence", "minutes", "certificate", "survey", "other", "unknown"],
+    "iso_type_codes": {
+      "DR": "drawing", "M2": "model", "M3": "model", "CM": "model", "MR": "model",
+      "RP": "report", "HS": "report", "SH": "schedule", "SA": "schedule", "RD": "schedule", "BQ": "schedule", "SN": "schedule",
+      "SP": "specification", "MS": "specification", "CA": "calculation", "CO": "correspondence", "RI": "correspondence", "FN": "correspondence",
+      "MI": "minutes", "SU": "survey", "AF": "other", "CP": "other", "CR": "other", "DB": "other", "IE": "other", "PP": "other", "PR": "other", "VS": "other"
+    },
+    "aliases": {
+      "model": ["model", "modell", "bim model", "ifc model", "bim ifc", "ifc", "3d model", "fachmodell", "teilmodell"],
+      "drawing": ["drawing", "zeichnung", "plan", "sheet", "grundriss", "schnitt", "ansicht", "detail", "lageplan", "floor plan", "section", "elevation", "site plan", "deckenspiegel", "werkplan", "ausfuehrungsplan", "entwurfsplan", "genehmigungsplan"],
+      "report": ["report", "bericht", "gutachten", "erlaeuterungsbericht", "nachweis bericht", "brandschutzkonzept", "concept report"],
+      "schedule": ["schedule", "liste", "raumbuch", "raumliste", "tuerliste", "planliste", "room data sheet", "list"],
+      "specification": ["specification", "leistungsverzeichnis", "lv", "baubeschreibung", "method statement"],
+      "calculation": ["calculation", "berechnung", "statische berechnung", "nachweis", "calc"],
+      "correspondence": ["correspondence", "schriftverkehr", "brief", "letter", "email", "e mail", "rfi", "request for information"],
+      "minutes": ["minutes", "protokoll", "besprechungsprotokoll", "meeting minutes"],
+      "certificate": ["certificate", "bescheinigung", "zertifikat", "abnahmeprotokoll", "approval certificate", "baugenehmigung", "permit"],
+      "survey": ["survey", "vermessung", "aufmass", "bestandsaufnahme", "point cloud", "punktwolke"]
+    }
+  },
+  "drawing_type": {
+    "enum": ["floor_plan", "ceiling_plan", "roof_plan", "foundation_plan", "section", "elevation", "detail", "site_plan", "reinforcement", "schematic", "other"],
+    "aliases": {
+      "floor_plan": ["floor plan", "grundriss", "general arrangement", "floor plan general arrangement", "ga plan", "ground floor plan", "brandschutzplan", "fire safety plan", "fluchtwegplan"],
+      "ceiling_plan": ["ceiling plan", "reflected ceiling plan", "rcp", "deckenspiegel", "deckenplan"],
+      "roof_plan": ["roof plan", "dachaufsicht", "dachdraufsicht", "dachplan"],
+      "foundation_plan": ["foundation plan", "fundamentplan", "gruendungsplan"],
+      "section": ["section", "schnitt", "laengsschnitt", "querschnitt", "cross section"],
+      "elevation": ["elevation", "ansicht", "fassadenansicht"],
+      "detail": ["detail", "details", "detailplan", "wall section detail"],
+      "site_plan": ["site plan", "lageplan", "location plan", "aussenanlagenplan"],
+      "reinforcement": ["reinforcement", "bewehrung", "bewehrungsplan", "rebar", "structural reinforcement"],
+      "schematic": ["schematic", "schema", "strangschema", "prinzipschema", "single line diagram"]
+    }
+  },
+  "drawing_type_document_type": "drawing",
+  "level_code": {
+    "pattern": "^(00|0[1-9]|[1-9][0-9]|B[1-9][0-9]?|M[1-9][0-9]?|RF|ZZ|XX)$",
+    "note": "UK National Annex style: 00 ground, 01.. upper floors, B1.. basements, M1.. mezzanines, RF roof, ZZ multiple levels, XX not applicable.",
+    "words": {
+      "ground": ["eg", "erdgeschoss", "ground floor", "ground", "gf", "begane grond", "bg", "rez de chaussee", "rdc", "piano terra", "pt", "planta baja", "pb", "markplan", "parter", "plan 0"],
+      "upper": ["og", "obergeschoss", "verdieping", "etage", "floor", "storey", "story", "stock", "piano", "planta", "pietro"],
+      "basement": ["ug", "kg", "untergeschoss", "kellergeschoss", "keller", "basement", "kelder", "souterrain", "tiefgarage", "sous sol", "interrato", "sotano", "kellar", "piwnica"],
+      "roof": ["dach", "roof", "dak", "dachaufsicht", "roof level", "toiture", "copertura", "cubierta", "tak"],
+      "mezzanine": ["mezzanine", "zwischengeschoss", "tussenverdieping", "entresol", "ammezzato"],
+      "attic_ambiguous": ["dg", "dachgeschoss", "attic", "zolder", "spitzboden", "comble", "combles"],
+      "foundation_ambiguous": ["fdn", "t fdn", "foundation", "fundament", "gruendung", "sohle"],
+      "level_ambiguous": ["level", "lvl", "ebene", "niveau"],
+      "gallery_ambiguous": ["galerie", "gallery", "empore"]
+    },
+    "ordinal_words": {
+      "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9,
+      "erste": 1, "erstes": 1, "zweite": 2, "zweites": 2, "dritte": 3, "drittes": 3, "vierte": 4, "viertes": 4, "fuenfte": 5,
+      "eerste": 1, "tweede": 2, "derde": 3, "vierde": 4, "vijfde": 5,
+      "premier": 1, "premiere": 1, "deuxieme": 2, "troisieme": 3, "quatrieme": 4,
+      "primo": 1, "secondo": 2, "terzo": 3, "quarto": 4,
+      "primero": 1, "segundo": 2, "tercero": 3
+    }
+  },
+  "elevation_kinds": {
+    "ffl": ["okff", "ffl", "fussbodenoberkante", "finished floor level", "okfb"],
+    "structural": ["okrf", "okrd", "ssl", "structural slab level", "okr"],
+    "soffit": ["ukrd", "ukd", "soffit"],
+    "absolute": ["nn", "nhn", "ue nn", "ue nhn", "aod", "dhhn2016", "dhhn92", "nap", "ngf", "ign69", "odn", "m ue m", "muem", "etrs89", "evrf2019", "rh2000", "nn2000"],
+    "elevation": ["el", "elev", "elevation", "hoehe"]
+  },
+  "area_basis": {
+    "enum": ["net_floor_area", "gross_floor_area", "usable_floor_area", "net_planned_area", "gross_planned_area", "unknown"],
+    "aliases": {
+      "net_floor_area": ["nrf", "ngf", "net floor area", "netfloorarea", "netto raumflaeche", "netto grundflaeche", "nettoraumflaeche", "nia", "net internal area", "ipms 3", "ipms3", "gbo", "nen 2580 gbo", "sia 416 hnf", "hnf", "surface utile", "su", "shon"],
+      "gross_floor_area": ["bgf", "gross floor area", "grossfloorarea", "brutto grundflaeche", "bruttogrundflaeche", "gia", "gea", "gross internal area", "gross external area", "ipms 1", "ipms1", "ipms 2", "ipms2", "bvo", "nen 2580 bvo", "sia 416 gf", "gf", "sdp", "surface de plancher"],
+      "usable_floor_area": ["nuf", "nf", "nutzungsflaeche", "nutzflaeche", "usable floor area", "usable area", "ipms 3b", "vvo", "nen 2580 vvo", "sia 416 nnf", "nnf", "din 277 nuf", "iso 9836"],
+      "net_planned_area": ["net planned area", "netplannedarea", "sollflaeche netto"],
+      "gross_planned_area": ["gross planned area", "grossplannedarea", "sollflaeche brutto"]
+    }
+  },
+  "area_standard": {
+    "enum": ["din_277", "iso_9836", "ipms_1", "ipms_2", "ipms_3", "rics_gia", "rics_nia", "rics_gea", "nen_2580", "sia_416", "fr_sdp", "fr_su", "unknown"]
+  },
+  "vertical_datum": {
+    "enum": ["dhhn2016", "dhhn92", "nap", "ngf_ign69", "odn", "ln02_ch", "adria_at", "evrf2019", "local", "unknown"]
+  },
+  "contractual_role": {
+    "enum": ["appointing_party", "lead_appointed_party", "task_team", "building_authority", "asset_operator", "independent_checker", "unknown"]
+  },
+  "validation_standard": {
+    "enum": ["ids", "loin", "shacl", "express", "bsdd", "other"]
+  },
+  "validation_status": {
+    "enum": ["pass", "fail", "warn", "not_applicable"]
+  },
+  "actor_hash": {
+    "pattern": "^(role:[a-z_]+#[0-9a-f]{8,16}|[A-Z]+_[0-9a-f]{8,16})$"
+  },
+  "space_role": {
+    "enum": ["architectural_room", "mep_space", "gross_area", "zone", "unknown"]
+  },
+  "iso19650_conformance": {"enum": ["7_field", "non_conforming"]},
+  "claim_keys": {
+    "container_id": {"subjects": ["container"], "type": "string"},
+    "iso19650.conformance": {"subjects": ["container"], "type": "enum", "table": "iso19650_conformance"},
+    "iso19650.project": {"subjects": ["container"], "type": "string"},
+    "iso19650.originator": {"subjects": ["container"], "type": "string"},
+    "iso19650.volume": {"subjects": ["container"], "type": "string"},
+    "iso19650.level": {"subjects": ["container"], "type": "string"},
+    "iso19650.type": {"subjects": ["container"], "type": "string"},
+    "iso19650.role": {"subjects": ["container"], "type": "string"},
+    "iso19650.number": {"subjects": ["container"], "type": "string"},
+    "title": {"subjects": ["container"], "type": "string"},
+    "revision": {"subjects": ["container", "revision"], "type": "string"},
+    "status": {"subjects": ["container", "revision"], "type": "enum", "table": "status"},
+    "suitability": {"subjects": ["container", "revision"], "type": "pattern", "table": "suitability"},
+    "phase": {"subjects": ["container", "revision"], "type": "string"},
+    "discipline": {"subjects": ["container"], "type": "enum", "table": "discipline"},
+    "document_type": {"subjects": ["container"], "type": "enum", "table": "document_type"},
+    "drawing_type": {"subjects": ["container"], "type": "enum", "table": "drawing_type"},
+    "level_code": {"subjects": ["container", "storey", "space"], "type": "pattern", "table": "level_code"},
+    "finished_floor_elevation_m": {"subjects": ["container"], "type": "number", "unit": "m"},
+    "scale_denominators": {"subjects": ["container"], "type": "integer_list", "unit": "ratio"},
+    "issue_date": {"subjects": ["container", "revision"], "type": "date"},
+    "model.ifc_schema": {"subjects": ["container"], "type": "string"},
+    "model.authoring_app": {"subjects": ["container"], "type": "string"},
+    "model.authored_at": {"subjects": ["container"], "type": "string"},
+    "artifact.sha256": {"subjects": ["revision"], "type": "sha256"},
+    "artifact.filename": {"subjects": ["revision"], "type": "string"},
+    "uploaded_at": {"subjects": ["revision"], "type": "datetime"},
+    "approved_at": {"subjects": ["revision"], "type": "datetime"},
+    "review_outcome": {"subjects": ["revision"], "type": "string"},
+    "storey.global_id": {"subjects": ["storey"], "type": "string"},
+    "storey.name": {"subjects": ["storey"], "type": "string"},
+    "storey.long_name": {"subjects": ["storey"], "type": "string"},
+    "storey.elevation_m": {"subjects": ["storey"], "type": "number", "unit": "m"},
+    "storey.ordinal": {"subjects": ["storey"], "type": "integer"},
+    "site.id": {"subjects": ["container", "site", "building", "facility"], "type": "string"},
+    "site.name": {"subjects": ["site"], "type": "string"},
+    "building.id": {"subjects": ["container", "building", "storey", "space"], "type": "string"},
+    "building.name": {"subjects": ["building"], "type": "string"},
+    "facility.id": {"subjects": ["container", "facility", "storey", "space"], "type": "string"},
+    "facility.ifc_class": {"subjects": ["container", "facility"], "type": "string"},
+    "geo.crs_epsg": {"subjects": ["container", "site"], "type": "string"},
+    "geo.eastings": {"subjects": ["container", "site"], "type": "number", "unit": "m"},
+    "geo.northings": {"subjects": ["container", "site"], "type": "number", "unit": "m"},
+    "geo.orthogonal_height_m": {"subjects": ["container", "site"], "type": "number", "unit": "m"},
+    "geo.vertical_datum": {"subjects": ["container", "site"], "type": "string"},
+    "geo.ref_latitude": {"subjects": ["container", "site"], "type": "string"},
+    "geo.ref_longitude": {"subjects": ["container", "site"], "type": "string"},
+    "geo.ref_elevation_m": {"subjects": ["container", "site"], "type": "number", "unit": "m"},
+    "geo.lo_georef": {"subjects": ["container", "site"], "type": "string"},
+    "provenance.originator_org": {"subjects": ["container", "revision", "issue", "validation_check"], "type": "string"},
+    "provenance.contractual_role": {"subjects": ["container", "revision", "issue", "validation_check"], "type": "enum", "table": "contractual_role"},
+    "provenance.approval_authority": {"subjects": ["container", "revision"], "type": "string"},
+    "provenance.actor_hash": {"subjects": ["container", "revision", "issue"], "type": "pattern", "table": "actor_hash"},
+    "space.global_id": {"subjects": ["space"], "type": "string"},
+    "space.number": {"subjects": ["space"], "type": "string"},
+    "space.name": {"subjects": ["space"], "type": "string"},
+    "space.role": {"subjects": ["space"], "type": "enum", "table": "space_role"},
+    "space.area_standard": {"subjects": ["space"], "type": "enum", "table": "area_standard"},
+    "space.area_m2": {"subjects": ["space"], "type": "number", "unit": "m2"},
+    "issue.guid": {"subjects": ["issue"], "type": "string"},
+    "issue.status": {"subjects": ["issue"], "type": "string"},
+    "issue.priority": {"subjects": ["issue"], "type": "string"},
+    "issue.assigned_role": {"subjects": ["issue"], "type": "enum", "table": "contractual_role"},
+    "validation.standard": {"subjects": ["validation_check"], "type": "enum", "table": "validation_standard"},
+    "validation.status": {"subjects": ["validation_check"], "type": "enum", "table": "validation_status"},
+    "validation.rule_id": {"subjects": ["validation_check"], "type": "string"}
+  }
+}

@@ -177,3 +177,27 @@ def test_duplicate_storey_names_and_imperial_foot_units(tmp_path: Path) -> None:
     # Verify two distinct Ground Floor slice files were written without overwriting each other
     slice_files = sorted((out_dir / "storeys_json").glob("*Ground_Floor*.json"))
     assert len(slice_files) == 2
+
+
+def test_benchmark_script_writes_only_into_the_given_folders(tmp_path: Path) -> None:
+    import importlib.util
+
+    from tests.fixtures_ifc import build_synthetic_house_ifc
+
+    script = Path(__file__).resolve().parent.parent / "benchmarks" / "fetch_and_run.py"
+    spec = importlib.util.spec_from_file_location("fetch_and_run_under_test", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    models, out, reports = tmp_path / "models", tmp_path / "out", tmp_path / "reports"
+    models.mkdir()
+    # a local model under the expected file name, so nothing is downloaded
+    build_synthetic_house_ifc(models / "AC20-FZK-Haus.ifc")
+    rc = module.main(["--models-dir", str(models), "--output-dir", str(out),
+                      "--report-dir", str(reports), "--only", "fzk_haus"])
+    assert rc == 0
+    results = json.loads((reports / "benchmark_results.json").read_text(encoding="utf-8"))
+    assert [r["id"] for r in results] == ["fzk_haus"]
+    assert results[0]["status"] == "ok"
+    assert (out / "fzk_haus").is_dir()
+    assert (reports / "BENCHMARK_REPORT.md").is_file()

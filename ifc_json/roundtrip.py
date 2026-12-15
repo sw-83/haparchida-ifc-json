@@ -12,6 +12,7 @@ the neutral parameter specification, diagnoses which stage caused any discrepanc
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -23,7 +24,15 @@ import ifcopenshell.util.element as ifc_element
 import ifcopenshell.util.unit as ifc_unit
 import ifcopenshell.validate
 
-from .parser import _extract_direct_attributes, _index_material_properties
+from . import __version__
+from .parser import (
+    _extract_direct_attributes,
+    _extract_units,
+    _format_unit_label,
+    _index_material_properties,
+    _unit_spec,
+    duplicate_pset_key,
+)
 
 
 def _safe_set_attr(entity: Any, attr: str, value: Any) -> None:
@@ -38,8 +47,30 @@ def _safe_set_attr(entity: Any, attr: str, value: Any) -> None:
         pass
 
 
-def _make_ifc_value(model: ifcopenshell.file, val: Any) -> Any:
-    """Wrap a Python scalar into an IFC measure/value entity."""
+def _is_spatial_ent(ent: Any) -> bool:
+    if ent.is_a("IfcSpatialStructureElement"):
+        return True
+    try:
+        return bool(ent.is_a("IfcSpatialElement"))
+    except Exception:
+        return False
+
+
+def _make_ifc_value(model: ifcopenshell.file, val: Any, measure_type: str | None = None) -> Any:
+    """Wrap a Python scalar into an IFC measure/value entity.
+
+    `measure_type` is the original type from compact JSON (`ifc_measure_type`); without it, or if it
+    cannot hold the value, the type follows the JSON value and the audit reports `property_type_drift`.
+    """
+    if measure_type:
+        candidates = [val]
+        if isinstance(val, int) and not isinstance(val, bool):
+            candidates.append(float(val))  # a REAL measure written as a whole number
+        for cand in candidates:
+            try:
+                return model.create_entity(measure_type, cand)
+            except Exception:
+                continue
     if isinstance(val, bool):
         return model.create_entity("IfcBoolean", val)
     if isinstance(val, int):
@@ -51,15 +82,92 @@ def _make_ifc_value(model: ifcopenshell.file, val: Any) -> Any:
     return model.create_entity("IfcText", json.dumps(val, ensure_ascii=False))
 
 
-def _create_property_entity(model: ifcopenshell.file, key: str, val: Any) -> Any | None:
-    """Create IfcPropertySingleValue, IfcPropertyListValue, or IfcComplexProperty."""
+def _build_unit(model: ifcopenshell.file, spec: Any, cache: dict[str, Any]) -> Any | None:
+    """Rebuild a per-property unit from its `ifc_unit` description (parser `_unit_spec`).
+
+    Returns None when the description is missing or cannot be rebuilt; the audit then reports the
+    unit change as `property_type_drift`. `cache` makes equal units one shared entity.
+    """
+    if not isinstance(spec, dict):
+        return None
+    key = json.dumps(spec, sort_keys=True)
+    if key in cache:
+        return cache[key]
+    cls = spec.get("ifc_class")
+    unit_type = spec.get("unit_type")
+    try:
+        if cls == "IfcSIUnit":
+            ent = model.create_entity("IfcSIUnit", UnitType=unit_type, Prefix=spec.get("prefix"), Name=spec.get("name"))
+        elif cls in ("IfcConversionBasedUnit", "IfcConversionBasedUnitWithOffset"):
+            si_name = getattr(ifc_unit, "si_type_names", {}).get(str(unit_type))
+            scale = spec.get("scale_to_si")
+            dims = spec.get("dimensions")
+            if not si_name or not isinstance(scale, (int, float)) or not isinstance(dims, list) or len(dims) != 7:
+                return None
+            # factor to the unprefixed SI unit, so the rebuilt unit has exactly the original scale
+            base = model.create_entity("IfcSIUnit", UnitType=unit_type, Name=si_name)
+            factor = model.create_entity(
+                "IfcMeasureWithUnit",
+                ValueComponent=model.create_entity("IfcReal", float(scale)),
+                UnitComponent=base,
+            )
+            kwargs: dict[str, Any] = {
+                "Dimensions": model.create_entity("IfcDimensionalExponents", *[int(d) for d in dims]),
+                "UnitType": unit_type,
+                "Name": spec.get("name"),
+                "ConversionFactor": factor,
+            }
+            if cls == "IfcConversionBasedUnitWithOffset":
+                kwargs["ConversionOffset"] = float(spec.get("conversion_offset") or 0.0)
+            ent = model.create_entity(cls, **kwargs)
+        elif cls == "IfcDerivedUnit":
+            elements = []
+            for el in spec.get("elements") or []:
+                sub = _build_unit(model, el.get("unit") if isinstance(el, dict) else None, cache)
+                if sub is None:
+                    return None
+                elements.append(model.create_entity("IfcDerivedUnitElement", Unit=sub, Exponent=int(el.get("exponent"))))
+            if not elements:
+                return None
+            kwargs = {"Elements": elements, "UnitType": unit_type}
+            if spec.get("user_defined_type"):
+                kwargs["UserDefinedType"] = spec["user_defined_type"]
+            ent = model.create_entity("IfcDerivedUnit", **kwargs)
+        elif cls == "IfcMonetaryUnit":
+            ent = model.create_entity("IfcMonetaryUnit", Currency=spec.get("currency"))
+        else:
+            return None
+    except Exception:
+        return None
+    cache[key] = ent
+    return ent
+
+
+def _create_property_entity(
+    model: ifcopenshell.file,
+    key: str,
+    val: Any,
+    meta: dict[str, Any] | None = None,
+    unit_cache: dict[str, Any] | None = None,
+) -> Any | None:
+    """Create IfcPropertySingleValue, IfcPropertyListValue, or IfcComplexProperty.
+
+    `meta` is the compact JSON slot of the property: its `ifc_measure_type` and `ifc_unit` give the
+    original value type and unit back.
+    """
     if val is None:
         return None
+    meta = meta or {}
+    measure_type = meta.get("ifc_measure_type")
+    unit = _build_unit(model, meta.get("ifc_unit"), unit_cache if unit_cache is not None else {})
     if isinstance(val, (list, tuple)):
-        wrapped = [_make_ifc_value(model, x) for x in val if x is not None]
+        wrapped = [_make_ifc_value(model, x, measure_type) for x in val if x is not None]
         if not wrapped:
             return None
-        return model.create_entity("IfcPropertyListValue", Name=str(key), ListValues=wrapped)
+        list_kwargs: dict[str, Any] = {"Name": str(key), "ListValues": wrapped}
+        if unit is not None:
+            list_kwargs["Unit"] = unit
+        return model.create_entity("IfcPropertyListValue", **list_kwargs)
     if isinstance(val, dict):
         inner = (
             val["properties"]
@@ -82,11 +190,10 @@ def _create_property_entity(model: ifcopenshell.file, key: str, val: Any) -> Any
             UsageName=usage_name,
             HasProperties=sub_props,
         )
-    return model.create_entity(
-        "IfcPropertySingleValue",
-        Name=str(key),
-        NominalValue=_make_ifc_value(model, val),
-    )
+    single_kwargs: dict[str, Any] = {"Name": str(key), "NominalValue": _make_ifc_value(model, val, measure_type)}
+    if unit is not None:
+        single_kwargs["Unit"] = unit
+    return model.create_entity("IfcPropertySingleValue", **single_kwargs)
 
 
 _QTY_FIELD_BY_CLASS = {
@@ -96,6 +203,7 @@ _QTY_FIELD_BY_CLASS = {
     "IfcQuantityWeight": "WeightValue",
     "IfcQuantityCount": "CountValue",
     "IfcQuantityTime": "TimeValue",
+    "IfcQuantityNumber": "NumberValue",  # IFC4X3 only; never recorded for older schemas
 }
 
 
@@ -104,14 +212,20 @@ def _create_quantity_entity(
     name: str,
     val: Any,
     explicit_qty_type: str | None = None,
+    unit: Any | None = None,
 ) -> Any | None:
-    """Create a schema-valid IfcPhysicalSimpleQuantity using exact `ifc_quantity_type` when available."""
+    """Create a schema-valid IfcPhysicalSimpleQuantity using exact `ifc_quantity_type` when available.
+
+    `unit` is the quantity's own unit (rebuilt from `ifc_unit`); IFC allows only named units here."""
     if not isinstance(val, (int, float)) or isinstance(val, bool):
         return None
     fval = float(val)
     if explicit_qty_type and explicit_qty_type in _QTY_FIELD_BY_CLASS:
         field_name = _QTY_FIELD_BY_CLASS[explicit_qty_type]
-        return model.create_entity(explicit_qty_type, Name=name, **{field_name: fval})
+        extra: dict[str, Any] = {field_name: fval}
+        if unit is not None and unit.is_a("IfcNamedUnit"):
+            extra["Unit"] = unit
+        return model.create_entity(explicit_qty_type, Name=name, **extra)
 
     lname = name.lower()
     if any(k in lname for k in ("area", "footprint", "crosssection", "fläche", "flaeche", "oppervlakte")):
@@ -155,6 +269,51 @@ def _build_length_unit(model: ifcopenshell.file, scale: float) -> Any:
     )
 
 
+# unit type -> (SI unit name, measure type of the conversion factor, dimensional exponents, known names by scale)
+_AREA_VOLUME_UNITS = {
+    "AREAUNIT": ("SQUARE_METRE", "IfcAreaMeasure", (2, 0, 0, 0, 0, 0, 0),
+                 ((0.09290304, "square foot"), (0.00064516, "square inch"))),
+    "VOLUMEUNIT": ("CUBIC_METRE", "IfcVolumeMeasure", (3, 0, 0, 0, 0, 0, 0),
+                   ((0.028316846592, "cubic foot"), (1.6387064e-05, "cubic inch"))),
+}
+
+
+def _build_area_volume_unit(model: ifcopenshell.file, unit_type: str, scale: float) -> Any:
+    """Project area or volume unit matching `area_to_m2_scale` / `volume_to_m3_scale` of the manifest.
+
+    Compact JSON keeps areas and volumes in model units, so the rebuilt file must declare the same
+    unit (e.g. square foot), not always m2 / m3. Any scale other than 1 becomes a conversion-based
+    unit over the plain SI unit, so the rebuilt scale equals the original one exactly.
+    """
+    si_name, measure, dims, known = _AREA_VOLUME_UNITS[unit_type]
+    if math.isclose(scale, 1.0, rel_tol=1e-9):
+        return model.create_entity("IfcSIUnit", UnitType=unit_type, Name=si_name)
+    base = model.create_entity("IfcSIUnit", UnitType=unit_type, Name=si_name)
+    factor = model.create_entity(
+        "IfcMeasureWithUnit",
+        ValueComponent=model.create_entity(measure, float(scale)),
+        UnitComponent=base,
+    )
+    name = next((n for s, n in known if math.isclose(scale, s, rel_tol=1e-6)), f"CUSTOM_{unit_type[:-4]}")
+    return model.create_entity(
+        "IfcConversionBasedUnit",
+        Dimensions=model.create_entity("IfcDimensionalExponents", *dims),
+        UnitType=unit_type,
+        Name=name,
+        ConversionFactor=factor,
+    )
+
+
+def _manifest_scale(units: dict[str, Any], key: str) -> float:
+    """A positive unit scale from the manifest. Older manifests without an area or volume scale
+    get the length scale squared or cubed, as the parser does."""
+    val = units.get(key)
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+        return float(val)
+    power = {"area_to_m2_scale": 2, "volume_to_m3_scale": 3}.get(key)
+    return _manifest_scale(units, "length_to_meter_scale") ** power if power else 1.0
+
+
 def _create_semantic_entity(
     model: ifcopenshell.file,
     ifc_class: str,
@@ -188,6 +347,11 @@ def _create_semantic_entity(
     if rec.get("predefined_type") is not None:
         _safe_set_attr(ent, "PredefinedType", rec.get("predefined_type"))
     for attr_k, attr_v in (rec.get("attributes") or {}).items():
+        # References to other entities are written as {ifc_class, global_id, step_id} stubs;
+        # they are rebuilt from the relations, so only plain values are set here. An empty list
+        # (some exporters write `()`) is left unset: EXPRESS lists hold at least one item.
+        if isinstance(attr_v, dict) or (isinstance(attr_v, list) and (not attr_v or any(isinstance(x, dict) for x in attr_v))):
+            continue
         _safe_set_attr(ent, attr_k, attr_v)
     return ent
 
@@ -199,10 +363,41 @@ def _attach_psets_and_qtos(
     quantities: dict[str, Any],
     neutral_parameters: dict[str, Any] | None,
     owner_history: Any | None,
+    duplicate_sets: list[dict[str, Any]] | None = None,
+    sets_by_gid: dict[str, Any] | None = None,
+    unit_cache: dict[str, Any] | None = None,
 ) -> None:
-    """Write direct properties, neutral parameters (`sync_to_ifc=True`), and quantities onto `ent`."""
-    # Merge properties + neutral parameters with sync_to_ifc=True into per-pset dicts (avoiding duplicates)
-    merged_psets: dict[str, dict[str, Any]] = defaultdict(dict)
+    """Write direct properties, neutral parameters (`sync_to_ifc=True`), and quantities onto `ent`.
+
+    Copies of a property set whose name repeats on the object are keyed `<Name> #<GlobalId>` in
+    compact JSON (`duplicate_property_sets`); they are written back under their own name and GlobalId.
+    One such set is often shared by many objects: `sets_by_gid` makes sure it is created once and reused,
+    since a GlobalId must be unique in the file. Property values keep their original measure type and
+    unit (`ifc_measure_type`, `ifc_unit`); `unit_cache` shares rebuilt units across the file.
+    """
+    if sets_by_gid is None:
+        sets_by_gid = {}
+    if unit_cache is None:
+        unit_cache = {}
+    reused: list[Any] = []
+    copy_of: dict[str, tuple[str, str | None]] = {}
+    for dup in duplicate_sets or []:
+        for key, pgid in zip(dup.get("keys") or [], dup.get("pset_global_ids") or []):
+            copy_of[str(key)] = (str(dup.get("name")), pgid)
+
+    def _name_and_gid(key: str) -> tuple[str, str]:
+        name, pgid = copy_of.get(key, (key, None))
+        return name, pgid or ifcopenshell.guid.new()
+
+    def _known(key: str) -> bool:
+        pgid = copy_of.get(key, (key, None))[1]
+        if pgid and pgid in sets_by_gid:
+            reused.append(sets_by_gid[pgid])
+            return True
+        return False
+    # Merge properties + neutral parameters with sync_to_ifc=True into per-pset dicts (avoiding duplicates).
+    # Each entry is (value, compact slot); the slot carries the original measure type and unit.
+    merged_psets: dict[str, dict[str, tuple[Any, dict[str, Any] | None]]] = defaultdict(dict)
     for pname, pdict in (properties or {}).items():
         if not isinstance(pdict, dict):
             continue
@@ -212,7 +407,7 @@ def _attach_psets_and_qtos(
             if source == "type_inherited" and not ent.is_a("IfcTypeObject"):
                 continue
             if val is not None:
-                merged_psets[str(pname)][str(k)] = val
+                merged_psets[str(pname)][str(k)] = (val, v if isinstance(v, dict) else None)
 
     for group_name, ndict in (neutral_parameters or {}).items():
         if not isinstance(ndict, dict):
@@ -224,28 +419,34 @@ def _attach_psets_and_qtos(
             ov = entry.get("overrides_ifc")
             target_prop = str(ov["property"]) if isinstance(ov, dict) and ov.get("property") else str(k)
             if entry.get("value") is not None:
-                merged_psets[target_pset][target_prop] = entry["value"]
+                # a neutral value is new or replaces the IFC value: it is typed from its JSON value
+                merged_psets[target_pset][target_prop] = (entry["value"], None)
 
     direct_defs: list[Any] = []
     for pname, props_map in sorted(merged_psets.items()):
+        if _known(pname):
+            continue
         props = []
-        for k, val in sorted(props_map.items()):
-            p_ent = _create_property_entity(model, k, val)
+        for k in sorted(props_map):
+            val, meta = props_map[k]
+            p_ent = _create_property_entity(model, k, val, meta, unit_cache)
             if p_ent is not None:
                 props.append(p_ent)
         if props:
-            direct_defs.append(
-                model.create_entity(
-                    "IfcPropertySet",
-                    GlobalId=ifcopenshell.guid.new(),
-                    OwnerHistory=owner_history,
-                    Name=pname,
-                    HasProperties=props,
-                )
+            set_name, set_gid = _name_and_gid(pname)
+            pset = model.create_entity(
+                "IfcPropertySet",
+                GlobalId=set_gid,
+                OwnerHistory=owner_history,
+                Name=set_name,
+                HasProperties=props,
             )
+            direct_defs.append(pset)
+            if pname in copy_of:
+                sets_by_gid[set_gid] = pset
 
     for qname, qdict in sorted((quantities or {}).items()):
-        if not isinstance(qdict, dict):
+        if not isinstance(qdict, dict) or _known(str(qname)):
             continue
         qtos = []
         for k, v in sorted(qdict.items()):
@@ -254,20 +455,24 @@ def _attach_psets_and_qtos(
             qtype = v.get("ifc_quantity_type") if isinstance(v, dict) else None
             if source == "type_inherited" and not ent.is_a("IfcTypeObject"):
                 continue
-            q_ent = _create_quantity_entity(model, str(k), val, explicit_qty_type=qtype)
+            q_unit = _build_unit(model, v.get("ifc_unit"), unit_cache) if isinstance(v, dict) else None
+            q_ent = _create_quantity_entity(model, str(k), val, explicit_qty_type=qtype, unit=q_unit)
             if q_ent is not None:
                 qtos.append(q_ent)
         if qtos:
-            direct_defs.append(
-                model.create_entity(
-                    "IfcElementQuantity",
-                    GlobalId=ifcopenshell.guid.new(),
-                    OwnerHistory=owner_history,
-                    Name=str(qname),
-                    Quantities=qtos,
-                )
+            set_name, set_gid = _name_and_gid(str(qname))
+            qset = model.create_entity(
+                "IfcElementQuantity",
+                GlobalId=set_gid,
+                OwnerHistory=owner_history,
+                Name=set_name,
+                Quantities=qtos,
             )
+            direct_defs.append(qset)
+            if str(qname) in copy_of:
+                sets_by_gid[set_gid] = qset
 
+    direct_defs.extend(reused)
     if not direct_defs:
         return
     if ent.is_a("IfcTypeObject"):
@@ -275,6 +480,11 @@ def _attach_psets_and_qtos(
         _safe_set_attr(ent, "HasPropertySets", existing + direct_defs)
     else:
         for pdef in direct_defs:
+            # a reused set keeps one relation (IFC2x3 allows only one per property set); the object joins it
+            existing = [r for r in model.get_inverse(pdef) if r.is_a("IfcRelDefinesByProperties")]
+            if existing:
+                existing[0].RelatedObjects = tuple(existing[0].RelatedObjects) + (ent,)
+                continue
             model.create_entity(
                 "IfcRelDefinesByProperties",
                 GlobalId=ifcopenshell.guid.new(),
@@ -302,7 +512,7 @@ def reconstruct_ifc_from_compact(
         app = model.create_entity(
             "IfcApplication",
             ApplicationDeveloper=org,
-            Version="0.2.0",
+            Version=__version__,
             ApplicationFullName="haparchida-ifc-json-roundtrip",
             ApplicationIdentifier="HAPARCHIDA",
         )
@@ -314,10 +524,13 @@ def reconstruct_ifc_from_compact(
             CreationDate=int(time.time()),
         )
 
-    scale = float(manifest.get("units", {}).get("length_to_meter_scale", 1.0))
+    units = manifest.get("units") or {}
+    scale = float(units.get("length_to_meter_scale", 1.0))
     len_unit = _build_length_unit(model, scale)
-    area_unit = model.create_entity("IfcSIUnit", UnitType="AREAUNIT", Name="SQUARE_METRE")
-    vol_unit = model.create_entity("IfcSIUnit", UnitType="VOLUMEUNIT", Name="CUBIC_METRE")
+    # Areas and volumes are written in model units, so declare the model's area/volume units too
+    area_unit = _build_area_volume_unit(model, "AREAUNIT", _manifest_scale(units, "area_to_m2_scale"))
+    vol_unit = _build_area_volume_unit(model, "VOLUMEUNIT", _manifest_scale(units, "volume_to_m3_scale"))
+    unit_cache: dict[str, Any] = {}  # per-property units, shared across the file
     plane_angle = model.create_entity("IfcSIUnit", UnitType="PLANEANGLEUNIT", Name="RADIAN")
     unit_assignment = model.create_entity("IfcUnitAssignment", Units=[len_unit, area_unit, vol_unit, plane_angle])
 
@@ -365,6 +578,7 @@ def reconstruct_ifc_from_compact(
                     pnode.get("quantities") or {},
                     None,
                     owner_history,
+                    unit_cache=unit_cache,
                 )
             ent_by_gid[pgid] = proj
 
@@ -415,6 +629,9 @@ def reconstruct_ifc_from_compact(
     # 4. Rebuild containment, assemblies, types, voids/fills, boundaries, groups, materials, classifications, docs, Psets/Qtos/NeutralParams
     contained_by_container_gid: dict[str, list[Any]] = defaultdict(list)
     parts_by_parent_gid: dict[str, list[Any]] = defaultdict(list)
+    ports_by_host_gid: dict[str, list[Any]] = defaultdict(list)
+    shared_sets_by_gid: dict[str, Any] = {}  # same-name property set copies, created once each
+    port_pairs: set[tuple[str, ...]] = set()
     objs_by_type_gid: dict[str, list[Any]] = defaultdict(list)
     objs_by_group_gid: dict[str, list[Any]] = defaultdict(list)
     material_cache: dict[str, Any] = {}
@@ -429,7 +646,7 @@ def reconstruct_ifc_from_compact(
         rels = rec.get("relations") or {}
 
         decomp_parent_gid = rels.get("decomposes_parent")
-        if decomp_parent_gid and decomp_parent_gid in ent_by_gid and not ent.is_a("IfcSpatialStructureElement"):
+        if decomp_parent_gid and decomp_parent_gid in ent_by_gid and not _is_spatial_ent(ent):
             parts_by_parent_gid[decomp_parent_gid].append(ent)
 
         container_gid = rels.get("spatial_container_id")
@@ -465,6 +682,13 @@ def reconstruct_ifc_from_compact(
                     RelatingBuildingElement=host,
                     RelatedOpeningElement=ent,
                 )
+        host = ent_by_gid.get(rels.get("nested_in") or "")
+        if host is not None and ent.is_a("IfcPort"):
+            ports_by_host_gid[host.GlobalId].append(ent)
+        for other_gid in rels.get("connected_to") or []:
+            if other_gid in ent_by_gid and ent.is_a("IfcPort") and gid:
+                port_pairs.add(tuple(sorted((gid, other_gid))))
+
         if "fills_opening" in rels and ent.is_a("IfcElement"):
             op = ent_by_gid.get(rels["fills_opening"])
             if op is not None:
@@ -601,6 +825,9 @@ def reconstruct_ifc_from_compact(
             rec.get("quantities") or {},
             rec.get("neutral_parameters"),
             owner_history,
+            rec.get("duplicate_property_sets"),
+            shared_sets_by_gid,
+            unit_cache,
         )
 
     # Reconstruct material-level properties (IfcMaterialProperties / IfcExtendedMaterialProperties)
@@ -613,7 +840,7 @@ def reconstruct_ifc_from_compact(
             props = []
             for k, slot in sorted(pdict.items()):
                 val = slot.get("value") if isinstance(slot, dict) else slot
-                pe = _create_property_entity(model, str(k), val)
+                pe = _create_property_entity(model, str(k), val, slot if isinstance(slot, dict) else None, unit_cache)
                 if pe is not None:
                     props.append(pe)
             if not props:
@@ -653,6 +880,33 @@ def reconstruct_ifc_from_compact(
             RelatingObject=ent_by_gid[pgid],
             RelatedObjects=part_els,
         )
+    # Ports: IFC2x3 links a port to its element with IfcRelConnectsPortToElement, IFC4 nests it.
+    for hgid, ports in sorted(ports_by_host_gid.items()):
+        if model.schema.upper() == "IFC2X3":
+            for port in ports:
+                model.create_entity(
+                    "IfcRelConnectsPortToElement",
+                    GlobalId=ifcopenshell.guid.new(),
+                    OwnerHistory=owner_history,
+                    RelatingPort=port,
+                    RelatedElement=ent_by_gid[hgid],
+                )
+        else:
+            model.create_entity(
+                "IfcRelNests",
+                GlobalId=ifcopenshell.guid.new(),
+                OwnerHistory=owner_history,
+                RelatingObject=ent_by_gid[hgid],
+                RelatedObjects=ports,
+            )
+    for a_gid, b_gid in sorted(port_pairs):
+        model.create_entity(
+            "IfcRelConnectsPorts",
+            GlobalId=ifcopenshell.guid.new(),
+            OwnerHistory=owner_history,
+            RelatingPort=ent_by_gid[a_gid],
+            RelatedPort=ent_by_gid[b_gid],
+        )
     for tgid, rel_objs in sorted(objs_by_type_gid.items()):
         model.create_entity(
             "IfcRelDefinesByType",
@@ -675,12 +929,112 @@ def reconstruct_ifc_from_compact(
     return output_ifc_path, reconstruction_notes
 
 
+def _split_same_name_sets(ent: Any, psets: dict[str, dict[str, Any]]) -> None:
+    """Same rule as the parser: copies of a property set name on one object are compared one by one,
+    keyed `<Name> #<GlobalId>`; values from the type stay under the plain name."""
+    by_name: dict[str, list[Any]] = defaultdict(list)
+    for rel in getattr(ent, "IsDefinedBy", None) or []:
+        if rel.is_a("IfcRelDefinesByProperties"):
+            pdef = rel.RelatingPropertyDefinition
+            if pdef is not None and pdef.is_a("IfcPropertySetDefinition") and getattr(pdef, "Name", None):
+                by_name[str(pdef.Name)].append(pdef)
+    for name, group in by_name.items():
+        if len(group) < 2:
+            continue
+        merged = psets.pop(name, {})
+        copy_keys: set[str] = set()
+        for pdef in group:
+            vals = {k: v for k, v in (ifc_element.get_property_definition(pdef) or {}).items()
+                    if k != "id" and v is not None}
+            copy_keys.update(vals)
+            if vals:
+                psets[duplicate_pset_key(name, getattr(pdef, "GlobalId", None), pdef.id())] = vals
+        rest = {k: v for k, v in merged.items() if k not in copy_keys}
+        if rest:
+            psets[name] = rest
+
+
+def _port_relations(model: ifcopenshell.file) -> tuple[set[tuple[str, str]], set[tuple[str, ...]]]:
+    """(host, port) pairs and unordered port-to-port connections."""
+    nest_pairs: set[tuple[str, str]] = set()
+    rel_classes = ["IfcRelNests"] + (["IfcRelConnectsPortToElement"] if model.schema.upper() == "IFC2X3" else [])
+    for cls in rel_classes:
+        for rel in model.by_type(cls):
+            if cls == "IfcRelNests":
+                host, ports = rel.RelatingObject, [p for p in (rel.RelatedObjects or []) if p.is_a("IfcPort")]
+            else:
+                host, ports = rel.RelatedElement, [rel.RelatingPort]
+            for port in ports:
+                if host is not None and port is not None and getattr(host, "GlobalId", None) and getattr(port, "GlobalId", None):
+                    nest_pairs.add((host.GlobalId, port.GlobalId))
+    link_pairs: set[tuple[str, ...]] = set()
+    for rel in model.by_type("IfcRelConnectsPorts"):
+        a, b = rel.RelatingPort, rel.RelatedPort
+        if a is not None and b is not None and getattr(a, "GlobalId", None) and getattr(b, "GlobalId", None):
+            link_pairs.add(tuple(sorted((a.GlobalId, b.GlobalId))))
+    return nest_pairs, link_pairs
+
+
+def _value_signature(prop: Any) -> tuple[Any, Any] | None:
+    """(measure type(s), unit) of one property or quantity; None for kinds compared by value only."""
+    if prop.is_a("IfcPropertySingleValue"):
+        nv = getattr(prop, "NominalValue", None)
+        if nv is None or not hasattr(nv, "is_a"):
+            return None
+        mtype: Any = nv.is_a()
+    elif prop.is_a("IfcPropertyListValue"):
+        mtype = tuple(v.is_a() for v in (getattr(prop, "ListValues", None) or []) if hasattr(v, "is_a"))
+    elif prop.is_a("IfcPhysicalSimpleQuantity"):
+        mtype = prop.is_a()
+    else:
+        return None
+    unit = getattr(prop, "Unit", None)
+    spec = _unit_spec(unit)
+    return mtype, (json.dumps(spec, sort_keys=True) if spec else _format_unit_label(unit))
+
+
+def _property_signatures(ent: Any) -> dict[str, dict[str, tuple[Any, Any]]]:
+    """Measure type and unit per property, keyed like the snapshot's `psets` (type sets first, then own sets)."""
+    out: dict[str, dict[str, tuple[Any, Any]]] = defaultdict(dict)
+
+    def _add(key: str, pdef: Any) -> None:
+        if pdef.is_a("IfcPropertySet"):
+            items = getattr(pdef, "HasProperties", None)
+        elif pdef.is_a("IfcElementQuantity"):
+            items = getattr(pdef, "Quantities", None)
+        else:
+            items = None
+        for p in items or []:
+            name = getattr(p, "Name", None)
+            sig = _value_signature(p) if name else None
+            if sig is not None:
+                out[key][str(name)] = sig
+
+    if ent.is_a("IfcTypeObject"):
+        own = list(getattr(ent, "HasPropertySets", None) or [])
+    else:
+        typ = ifc_element.get_type(ent) if ent.is_a("IfcObject") else None
+        for pdef in getattr(typ, "HasPropertySets", None) or []:
+            if hasattr(pdef, "is_a") and getattr(pdef, "Name", None):
+                _add(str(pdef.Name), pdef)
+        own = [
+            rel.RelatingPropertyDefinition
+            for rel in getattr(ent, "IsDefinedBy", None) or []
+            if rel.is_a("IfcRelDefinesByProperties")
+        ]
+    own = [p for p in own if hasattr(p, "is_a") and getattr(p, "Name", None)]
+    name_counts = Counter(str(p.Name) for p in own)
+    for pdef in own:
+        name = str(pdef.Name)
+        key = name if name_counts[name] < 2 else duplicate_pset_key(name, getattr(pdef, "GlobalId", None), pdef.id())
+        _add(key, pdef)
+    return out
+
+
 def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
     """Extract an independent semantic snapshot directly from an opened IFC file across all 11 dimensions."""
-    try:
-        scale = float(ifc_unit.calculate_unit_scale(model))
-    except Exception:
-        scale = 1.0
+    units = _extract_units(model)  # same scales and fallbacks as the parser
+    scale = float(units["length_to_meter_scale"])
 
     container_by_el: dict[str, str] = {}
     for rel in model.by_type("IfcRelContainedInSpatialStructure"):
@@ -700,7 +1054,7 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
             continue
         for ch in getattr(rel, "RelatedObjects", None) or []:
             c_gid = getattr(ch, "GlobalId", None)
-            if c_gid and not ch.is_a("IfcSpatialStructureElement"):
+            if c_gid and not _is_spatial_ent(ch):
                 agg_pairs.add((p_gid, c_gid))
 
     type_pairs: set[tuple[str, str]] = set()
@@ -746,8 +1100,12 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
                 clfs_by_gid[gid].add((sys_name, code))
 
     entities: dict[str, dict[str, Any]] = {}
-    for base_type in ("IfcSpatialStructureElement", "IfcElement", "IfcSystem", "IfcZone", "IfcTypeObject"):
-        for ent in model.by_type(base_type):
+    for base_type in ("IfcSpatialStructureElement", "IfcSpatialElement", "IfcElement", "IfcPort", "IfcSystem", "IfcZone", "IfcTypeObject"):
+        try:
+            typed_ents = model.by_type(base_type)
+        except RuntimeError:
+            continue
+        for ent in typed_ents:
             gid = getattr(ent, "GlobalId", None)
             if not gid or gid in entities:
                 continue
@@ -757,6 +1115,7 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
                 cleaned = {k: v for k, v in pvals.items() if k != "id" and v is not None}
                 if cleaned:
                     psets[pname] = cleaned
+            _split_same_name_sets(ent, psets)
 
             mat = ifc_element.get_material(ent, should_inherit=True)
             mat_names: list[str] = []
@@ -807,6 +1166,7 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
                 "attributes": _extract_direct_attributes(ent),
                 "container_gid": container_by_el.get(gid),
                 "psets": psets,
+                "ptypes": _property_signatures(ent),
                 "materials": sorted(set(mat_names)),
                 "layer_thicknesses_m": layer_thicknesses_m,
                 "classifications": sorted(clfs_by_gid.get(gid, set())),
@@ -819,6 +1179,8 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
         if h and o and getattr(h, "GlobalId", None) and getattr(o, "GlobalId", None):
             void_pairs.add((h.GlobalId, o.GlobalId))
 
+    port_nest_pairs, port_link_pairs = _port_relations(model)
+
     fill_pairs = set()
     for rel in model.by_type("IfcRelFillsElement"):
         o = getattr(rel, "RelatingOpeningElement", None)
@@ -829,6 +1191,8 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
     return {
         "schema": model.schema,
         "length_to_meter_scale": scale,
+        "area_to_m2_scale": float(units["area_to_m2_scale"]),
+        "volume_to_m3_scale": float(units["volume_to_m3_scale"]),
         "entities": entities,
         "material_properties": _index_material_properties(model),
         "type_pairs": type_pairs,
@@ -837,6 +1201,8 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
         "agg_pairs": agg_pairs,
         "void_pairs": void_pairs,
         "fill_pairs": fill_pairs,
+        "port_nest_pairs": port_nest_pairs,
+        "port_link_pairs": port_link_pairs,
     }
 
 
@@ -968,19 +1334,27 @@ def run_reverse_roundtrip_audit(
             reconstructed_value=recon_snap["schema"],
             diagnosis="Reconstructed IFC schema differs from original IFC schema.",
         )
-    if abs(orig_snap["length_to_meter_scale"] - recon_snap["length_to_meter_scale"]) > 1e-6:
-        _record_error(
-            direction="forward_ifc_loss",
-            severity="warning",
-            stage_to_review="parser.py (_extract_units) / roundtrip.py (_build_length_unit)",
-            category="unit_scale_mismatch",
-            global_id=None,
-            ifc_class="IfcUnitAssignment",
-            field_path="length_to_meter_scale",
-            original_value=orig_snap["length_to_meter_scale"],
-            reconstructed_value=recon_snap["length_to_meter_scale"],
-            diagnosis="Length unit scale was not preserved identically in reconstructed IFC.",
-        )
+    # Values are written in model units, so a different length, area or volume unit makes them wrong.
+    for scale_key, label, builder in (
+        ("length_to_meter_scale", "Length", "_build_length_unit"),
+        ("area_to_m2_scale", "Area", "_build_area_volume_unit"),
+        ("volume_to_m3_scale", "Volume", "_build_area_volume_unit"),
+    ):
+        o_scale, r_scale = orig_snap[scale_key], recon_snap[scale_key]
+        if not math.isclose(o_scale, r_scale, rel_tol=1e-6, abs_tol=0.0):
+            _record_error(
+                direction="forward_ifc_loss",
+                severity="error",
+                stage_to_review=f"parser.py (_extract_units) / roundtrip.py ({builder})",
+                category="unit_scale_mismatch",
+                global_id=None,
+                ifc_class="IfcUnitAssignment",
+                field_path=scale_key,
+                original_value=o_scale,
+                reconstructed_value=r_scale,
+                diagnosis=f"{label} unit scale was not preserved in reconstructed IFC; "
+                f"its {label.lower()} values are off by a factor of {r_scale / o_scale if o_scale else float('nan'):.6g}.",
+            )
 
     orig_ents = orig_snap["entities"]
     recon_ents = recon_snap["entities"]
@@ -1127,7 +1501,24 @@ def run_reverse_roundtrip_audit(
                         diagnosis="Property or quantity present in original IFC was missing after JSON -> IFC round-trip.",
                     )
                 elif _vals_match(oval, r_pdict[k]):
-                    props_matched += 1
+                    # Equal values can still hide a changed measure type or unit (e.g. IfcLengthMeasure -> IfcReal)
+                    o_sig = (o.get("ptypes") or {}).get(pname, {}).get(k)
+                    r_sig = (r.get("ptypes") or {}).get(pname, {}).get(k)
+                    if o_sig is not None and r_sig is not None and o_sig != r_sig:
+                        _record_error(
+                            direction="forward_ifc_loss",
+                            severity="error",
+                            stage_to_review="parser.py (_value_type_info) / roundtrip.py (_create_property_entity)",
+                            category="property_type_drift",
+                            global_id=gid,
+                            ifc_class=o["ifc_class"],
+                            field_path=f"{pname}.{k}",
+                            original_value={"type": o_sig[0], "unit": o_sig[1]},
+                            reconstructed_value={"type": r_sig[0], "unit": r_sig[1]},
+                            diagnosis="Property value survived but its IFC measure type or unit changed in reconstructed IFC.",
+                        )
+                    else:
+                        props_matched += 1
                 else:
                     _record_error(
                         direction="forward_ifc_loss",
@@ -1210,7 +1601,23 @@ def run_reverse_roundtrip_audit(
                 rslot = r_pdict.get(k)
                 rval = rslot.get("value") if isinstance(rslot, dict) else rslot
                 if rslot is not None and _vals_match(oval, rval):
-                    mat_props_matched += 1
+                    o_t = {f: slot.get(f) for f in ("ifc_measure_type", "ifc_unit")} if isinstance(slot, dict) else {}
+                    r_t = {f: rslot.get(f) for f in ("ifc_measure_type", "ifc_unit")} if isinstance(rslot, dict) else {}
+                    if o_t and r_t and o_t != r_t:
+                        _record_error(
+                            direction="forward_ifc_loss",
+                            severity="error",
+                            stage_to_review="parser.py (_value_type_info) / roundtrip.py (_create_property_entity)",
+                            category="property_type_drift",
+                            global_id=None,
+                            ifc_class="IfcMaterialProperties",
+                            field_path=f"{mname}.{sname}.{k}",
+                            original_value=o_t,
+                            reconstructed_value=r_t,
+                            diagnosis="Material property value survived but its IFC measure type or unit changed.",
+                        )
+                    else:
+                        mat_props_matched += 1
                 else:
                     _record_error(
                         direction="forward_ifc_loss",
@@ -1306,6 +1713,33 @@ def run_reverse_roundtrip_audit(
             original_value=f"{o_gid} -> {f_gid}",
             reconstructed_value=None,
             diagnosis="Opening-to-door/window IfcRelFillsElement relation was not preserved in round-trip.",
+        )
+
+    for h_gid, p_gid in sorted(orig_snap["port_nest_pairs"] - recon_snap["port_nest_pairs"]):
+        _record_error(
+            direction="forward_ifc_loss",
+            severity="warning",
+            stage_to_review="parser.py (_build_relation_maps) / roundtrip.py",
+            category="missing_port_relation",
+            global_id=p_gid,
+            ifc_class="IfcPort",
+            field_path="nested_in",
+            original_value=f"{h_gid} -> {p_gid}",
+            reconstructed_value=None,
+            diagnosis="Element-to-port relation (IfcRelNests / IfcRelConnectsPortToElement) was not preserved in round-trip.",
+        )
+    for pair in sorted(orig_snap["port_link_pairs"] - recon_snap["port_link_pairs"]):
+        _record_error(
+            direction="forward_ifc_loss",
+            severity="warning",
+            stage_to_review="parser.py (_build_relation_maps) / roundtrip.py",
+            category="missing_port_connection",
+            global_id=pair[0],
+            ifc_class="IfcRelConnectsPorts",
+            field_path="connected_to",
+            original_value=" <-> ".join(pair),
+            reconstructed_value=None,
+            diagnosis="Port-to-port connection (IfcRelConnectsPorts) was not preserved in round-trip.",
         )
 
     # =========================================================================
@@ -1459,6 +1893,10 @@ def run_reverse_roundtrip_audit(
             "void_relations_reconstructed": len(recon_snap["void_pairs"]),
             "fill_relations_original": len(orig_snap["fill_pairs"]),
             "fill_relations_reconstructed": len(recon_snap["fill_pairs"]),
+            "port_relations_original": len(orig_snap["port_nest_pairs"]),
+            "port_relations_reconstructed": len(recon_snap["port_nest_pairs"]),
+            "port_connections_original": len(orig_snap["port_link_pairs"]),
+            "port_connections_reconstructed": len(recon_snap["port_link_pairs"]),
             "neutral_sync_checked": neutral_sync_checked,
             "neutral_sync_matched": neutral_sync_matched,
             "neutral_sync_match_rate": round(neutral_sync_matched / neutral_sync_checked, 4)

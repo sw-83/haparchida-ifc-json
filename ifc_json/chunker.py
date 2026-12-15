@@ -114,9 +114,9 @@ def build_rag_chunks(
         f"IFC Model Overview: {src_name} (Schema: {schema}, STEP entities: {manifest['audit']['total_step_entities']}, "
         f"Semantic elements: {compact_doc['element_count']}, Geometry mode: {manifest['audit']['geometry_mode']}).\n"
         f"Disciplines: " + ", ".join(f"{DISCIPLINE_BY_ID[k]['short']}={v}" for k, v in sorted(discipline_counts.items())) + ".\n"
-        f"IFC Classes: " + ", ".join(f"{k}({v})" for k, v in list(vocab["ifc_class_counts"].items())[:25]) + ".\n"
-        f"Property Sets: " + (", ".join(list(vocab["property_sets"].keys())[:20]) or "None") + ".\n"
-        f"Quantity Sets: " + (", ".join(list(vocab["quantity_sets"].keys())[:20]) or "None") + "."
+        "IFC Classes: " + ", ".join(f"{k}({v})" for k, v in list(vocab["ifc_class_counts"].items())[:25]) + ".\n"
+        "Property Sets: " + (", ".join(list(vocab["property_sets"].keys())[:20]) or "None") + ".\n"
+        "Quantity Sets: " + (", ".join(list(vocab["quantity_sets"].keys())[:20]) or "None") + "."
     )
     _emit(
         chunk_type="manifest",

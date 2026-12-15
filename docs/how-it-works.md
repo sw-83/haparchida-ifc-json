@@ -4,9 +4,9 @@ This page explains what happens between an IFC model and the files that `ifc-jso
 
 ![Overview of haparchida-ifc-json: an IFC model is parsed with optional vendor-neutral parameter rules, elements are classified by discipline and sliced by storey, three JSON tracks and a manifest are written and compared, a Markdown atlas, RAG chunks and a graph follow, and a bidirectional round-trip audit rebuilds an IFC from the JSON and checks both native IFC preservation and neutral parameter sync.](overview.svg)
 
-Vector version: [overview.svg](overview.svg). Raster version: [overview.png](overview.png) (2400 × 1428 pixels).
+Vector version: [overview.svg](overview.svg). Raster version: [overview.png](overview.png) (2400 × 1584 pixels).
 
-> **Reading the picture:** solid blue steps run by default (most can be switched off with the flag shown), dashed blue boxes are optional (`--params`), and dotted boxes are planned. Everything except the planned parts exists in version 0.2.0.
+> **Reading the picture:** solid blue steps run by default (most can be switched off with the flag shown), and dashed blue boxes are optional (`--params`). Everything shown exists in version 0.3.0.
 
 ---
 
@@ -39,7 +39,7 @@ flowchart TD
 
 | Track | Keeps | Leaves out | Use it for |
 |---|---|---|---|
-| **Compact** (`<slug>.compact.json`) | One flat record per element: spatial path, direct attributes, direct and type-inherited property sets and quantities (with exact `ifc_quantity_type`, per-property units, and `direct` / `type_inherited` / `neutral_override` provenance), materials (with layer thicknesses and `IfcMaterialProperties`), classifications, documents, relation shortcuts (`fills_opening`, `hosted_by`, `bounds_spaces`, `decomposes_parent`), and optional `neutral_parameters` | Raw geometry (only an origin or bounding box if you ask for it with `--geometry`) | AI, search and parameter enrichment; the round-trip audit rebuilds the IFC from this track |
+| **Compact** (`<slug>.compact.json`) | One flat record per element: spatial path (including `IfcSpatialZone`), direct attributes, direct and type-inherited property sets and quantities (with exact `ifc_quantity_type`/`ifc_measure_type`, per-property-set unit metadata, `si_value`/`si_unit` next to raw `value`, and `direct` / `type_inherited` / `neutral_override` provenance), STEP-ID-indexed materials (with layer thicknesses and `IfcMaterialProperties`), classifications, documents, relation shortcuts (`fills_opening`, `hosted_by`, `bounds_spaces`, `referenced_in_spatial`, `decomposes_parent`), and optional `neutral_parameters` | Raw geometry (only an origin or bounding box if you ask for it with `--geometry`) | AI, search and parameter enrichment; the round-trip audit rebuilds the IFC from this track |
 | **Light ifcJSON-4** (`<slug>.ifcjson.light.json`) | Semantic objects, relationships and property sets | Geometry, presentation and owner history | A smaller ifcJSON for tools and prompts |
 | **Strict ifcJSON-4** (`<slug>.ifcjson.strict.json`) | All `IfcRoot` objects with relationships, property sets and owner history | Geometry and presentation entities, unless you pass `--strict-include-geometry`; they are counted in `omittedEntitySummary` | A faithful reference to compare the other tracks with |
 
@@ -93,4 +93,41 @@ The full list of outputs is in the [README](../README.md#data-schema--output-for
 
 ## 5. How it fits the haparchida series
 
-`haparchida-ifc-json` is a standalone repository and does not import code from its siblings. Today it works on its own. Two things are planned, both through the `haparchida-aec-orchestrator` hub, which is not released yet: a card file per model that lists its storeys, their elevations and its rooms, and a `--context` option that reads a project registry back.
+<!-- series-map:start -->
+`haparchida-ifc-json` is part of the six-repository `haparchida` AEC series (with `haparchida-dms_ecm-json` noted as an optional future external repository). They share no code: each one reads its own inputs and writes plain files (including `haparchida.card/1` cards) that the others can read. Solid lines are implemented; dashed lines mark optional future external extensions.
+
+```mermaid
+flowchart LR
+    PDFMD["haparchida-pdf-markdown<br/>reports and standards"]
+    VPDF["haparchida-vectorpdf-json<br/>vector drawings"]
+    IFC["haparchida-ifc-json<br/>IFC models"]
+    OUTLOOK["haparchida-outlook-markdown<br/>e-mails (Outlook macro)"]
+    CDE["haparchida-cde-json<br/>CDE registers"]
+    DMS["haparchida-dms_ecm-json<br/>optional future external repo"]
+    CARDS["native cards<br/>haparchida.card/1"]
+    ADAPTER["hub adapters<br/>PDF / mail / IDS / SHACL"]
+    HUB["haparchida-aec-orchestrator<br/>registry, export, bench, local AI"]
+    CTX("--context feedback<br/>cde, ifc, vectorpdf")
+    PDFMD -- "vector-drawing pages" --> VPDF
+    CDE & IFC & VPDF --> CARDS
+    PDFMD & OUTLOOK --> ADAPTER
+    CARDS --> HUB
+    ADAPTER --> HUB
+    DMS -.-> HUB
+    HUB --> CTX
+    classDef me fill:#dbe4ff,stroke:#3b5bdb,stroke-width:3px
+    classDef dev fill:#f8f9fa,stroke:#868e96,stroke-dasharray:5 5
+    classDef step fill:#ffffff,stroke:#adb5bd
+    class DMS dev
+    class CARDS,ADAPTER,CTX step
+    class IFC me
+```
+
+How `haparchida-ifc-json` relates to the others:
+
+| With | What flows | State |
+|---|---|---|
+| [`haparchida-cde-json`](https://github.com/sw-83/haparchida-cde-json) | cde-json's `--link-workspace` links the model's `00_manifest.json` to its register container (by SHA-256, then file name) and fills the document type | experimental (superseded by hub sync) |
+| [`haparchida-vectorpdf-json`](https://github.com/sw-83/haparchida-vectorpdf-json) | model storeys, elevations and rooms against drawing levels and room stamps, compared in the orchestrator's `sync` | implemented |
+| [`haparchida-aec-orchestrator`](https://github.com/sw-83/haparchida-aec-orchestrator) | ifc-json writes its own `haparchida.card/1` file card (model, georef, facilities, storeys, spaces, bSDD URIs) and reads `_orchestrator/registry.json` back with `--context` | implemented |
+<!-- series-map:end -->

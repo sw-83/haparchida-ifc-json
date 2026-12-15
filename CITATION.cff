@@ -1,24 +1,21 @@
 cff-version: 1.2.0
 message: "If you use haparchida-ifc-json in research or AEC data pipelines, please cite it using the metadata below."
-title: "haparchida-ifc-json: OpenBIM IFC Converter with Vendor-Neutral Parameters & Bidirectional Audit"
+title: "haparchida-ifc-json: OpenBIM IFC-to-JSON Converter & Bidirectional Audit"
 type: software
-version: "0.2.0"
-date-released: "2026-12-07"
+version: "0.3.0"
+date-released: "2026-12-15"
 license: "Apache-2.0"
 doi: "10.5281/zenodo.24953387"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24953387"
     description: "Concept DOI: all versions, resolves to the latest version."
-  - type: doi
-    value: "10.5281/zenodo.24953388"
-    description: "Versioned DOI for version 0.2.0."
 authors:
   - family-names: "Won"
     given-names: "Sunnam"
     orcid: "https://orcid.org/0009-0003-9021-196X"
     alias: "sw-83"
-abstract: "A local command-line converter that turns IFC (ISO 16739) building models into AI-readable JSON and Markdown. It writes an AI-compact flat JSON with spatial paths, direct and type-inherited property sets and quantities with their source, materials and material properties, classifications, document associations and relation shortcuts, together with light and strict ifcJSON-4 and a cross-comparison of the three tracks. A manifest records the IFC schema, units, spatial tree, discovered vocabulary and every STEP entity, so nothing is dropped without notice. It also supports an ISO 23386 / bSDD-aligned vendor-neutral parameter layer (--params) for JSON, YAML or CSV parameter injection and overrides, and writes storey slices, a Markdown atlas with bilingual EN/DE discipline files, schedules, RAG chunks and a BOT-aligned graph. An 11-dimension bidirectional round-trip audit rebuilds an IFC file from the JSON alone and verifies both native IFC fidelity and neutral-parameter synchronization; three public models (FZK-Haus, Duplex Apartment, Schependomlaan) pass as semantically lossless."
+abstract: "A local command-line converter that turns IFC (ISO 16739) building models into AI-readable JSON and Markdown. It writes an AI-compact flat JSON with spatial paths, direct and type-inherited property sets and quantities with their source, materials and material properties, classifications, document associations and relation shortcuts, together with light and strict ifcJSON-4 and a cross-comparison of the three tracks. A manifest records the IFC schema, units, spatial tree, discovered vocabulary and every STEP entity, so nothing is dropped without notice. It also supports an ISO 23386 / bSDD-aligned vendor-neutral parameter layer (--params) for JSON, YAML or CSV parameter injection and overrides, and writes storey slices, a Markdown atlas with bilingual EN/DE discipline files, schedules, RAG chunks and a BOT-aligned graph. An 11-dimension bidirectional round-trip audit rebuilds an IFC file from the JSON alone and verifies both native IFC fidelity and neutral-parameter synchronization; three public models (FZK-Haus, Duplex Apartment, Schependomlaan) pass as semantically lossless. Each conversion also writes a file card (haparchida.card/1) for haparchida-aec-orchestrator, and --context reads its project registry back without changing observed values."
 keywords:
   - "IFC"
   - "ISO 16739"

@@ -24,7 +24,9 @@ class ConversionConfig:
     graph: bool = True  # Emit zero-DB BOT-aligned _graph/nodes.csv & edges.csv
     roundtrip_audit: bool = True  # Reconstruct IFC from JSON and audit bidirectionally
     params_file: Path | None = None  # Optional vendor-neutral parameter sidecar (.json/.yaml/.csv)
-    scope: str = "building"  # "building" (Phase 1-3 default); future: "urban"
+    scope: str = "building"  # "building" (default); future: "urban"
+    generated_at: str | None = None  # Optional RFC 3339 UTC timestamp (or SOURCE_DATE_EPOCH)
+    context_file: Path | None = None  # Optional haparchida.registry/1 file for --context feedback loop
 
 
 @dataclass

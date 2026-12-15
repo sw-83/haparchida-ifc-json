@@ -60,6 +60,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional vendor-neutral parameter sidecar file (.json, .yaml, or .csv) to inject/override parameters.",
     )
     p.add_argument("--no-roundtrip-audit", action="store_true", help="Skip bidirectional JSON -> IFC reconstruction & audit.")
+    p.add_argument(
+        "--generated-at",
+        default=None,
+        help="Fixed RFC 3339 timestamp for deterministic output (falls back to SOURCE_DATE_EPOCH).",
+    )
+    p.add_argument(
+        "--context",
+        type=Path,
+        default=None,
+        help="Optional haparchida.registry/1 file for non-destructive cross-tool context fills & checks.",
+    )
     p.add_argument("--json", action="store_true", help="Print machine-readable run summary as JSON.")
     p.add_argument("--version", action="version", version=f"haparchida-ifc-json {__version__}")
     return p
@@ -75,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: neutral parameter file not found: {args.params}", file=sys.stderr)
         return 2
 
+    if args.context is not None and not args.context.is_file():
+        print(f"Error: context registry file not found: {args.context}", file=sys.stderr)
+        return 2
+
     cfg = ConversionConfig(
         profile=args.profile,
         geometry=args.geometry,
@@ -88,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
         graph=not args.no_graph,
         params_file=args.params,
         roundtrip_audit=not args.no_roundtrip_audit,
+        generated_at=args.generated_at,
+        context_file=args.context,
     )
     res = convert_ifc(args.input, args.output, cfg)
 

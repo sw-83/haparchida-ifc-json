@@ -4,8 +4,29 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-15)
+
+### Changes that can affect you
+- Compact JSON follows the IFC structure and leaves nothing out (`format_version` `0.2.0`): it holds the project, every `IfcProduct` (with ports, annotations, grids and proxies), every `IfcGroup` and every `IfcTypeObject`. Each record lists all attributes of its IFC class; unset ones are `null`, and references are `{ifc_class, global_id, step_id}`. No field was removed, but the file is larger: 18 to 47 % in the three benchmark models. `format_version` in `00_manifest.json` also moves from `0.1.0` to `0.2.0`.
+- Property sets that share a name on one element are never merged. Each copy is kept under `"<Name> #<GlobalId>"`, and `duplicate_property_sets` shows what differs. Before, the second set overwrote the first.
+- The round-trip audit is stricter: it also checks units, the IFC type of every property value, and ports.
+
 ### Added
-- Recorded Zenodo Concept DOI (`10.5281/zenodo.24953387`) and version `0.2.0` DOI (`10.5281/zenodo.24953388`) in `CITATION.cff` and `README.md`.
+- `<slug>.card.json` (`haparchida.card/1`) for `haparchida-aec-orchestrator`: model, georeference, IFC 4.3 facilities, storeys and spaces with their evidence. The card format is defined by a pinned, byte-identical copy of the contract kit from `haparchida-aec-orchestrator`.
+- `--context <registry.json>`: reads the orchestrator's registry and adds `context_fills` and `cross_checks`; observed values are never changed.
+- `--generated-at` and `SOURCE_DATE_EPOCH` for repeatable output, a `producer` record, and the field `ifc_schema`.
+- `si_value` and `si_unit` next to the raw value of quantities and measures, and the IFC measure type of each property (`ifc_measure_type`).
+- Georeferencing (`IfcProjectedCRS`, `IfcMapConversion`) with its map unit, `IfcSpatialZone`, and elements referenced across storeys.
+- Ports: `nested_in`, `connected_to` and `has_ports`, also rebuilt and audited in the round-trip.
+- `bsdd_uri` and `bsdd_domain` for common classification systems. The URIs are built from the system and code, offline; they are not looked up.
+- `benchmarks/fetch_and_run.py`: `--models-dir`, `--output-dir`, `--report-dir` and `--only <id>`.
+- `docs/test-results.md` (a recorded run on seven public models), `docs/standards-and-testing.md` (what is and is not tested) and `docs/reference.md`.
+
+### Changed
+- The README has the same shape as in the other `haparchida-*` repositories.
+
+### Fixed
+- `IfcBuildingSystem` is classified by its `PredefinedType` (for example fenestration as architecture), not always as MEP.
 
 ## 0.2.0 (2026-12-07)
 

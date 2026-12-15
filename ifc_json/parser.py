@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ import ifcopenshell.util.placement as ifc_placement
 import ifcopenshell.util.unit as ifc_unit
 
 from .models import ConversionConfig
+from .scope import compact_entities
 
 # Entity class buckets for 100% STEP coverage accounting ("Nothing Dropped Without Notice")
 _GEOMETRY_PREFIXES = (
@@ -94,6 +96,11 @@ _METADATA_PREFIXES = (
     "IfcTelecomAddress",
     "IfcActorRole",
     "IfcGridPlacement",
+    "IfcProjectedCRS",
+    "IfcMapConversion",
+    "IfcMapConversionScaled",
+    "IfcCoordinateReferenceSystem",
+    "IfcCoordinateOperation",
 )
 
 
@@ -122,14 +129,24 @@ def _clean_json_value(val: Any) -> Any:
 
 
 def _extract_units(model: ifcopenshell.file) -> dict[str, Any]:
-    """Extract project unit scale (length -> meters) and declared unit summary."""
+    """Extract project unit scales (length -> m, area -> m2, volume -> m3) and declared unit summary."""
     try:
         length_scale = float(ifc_unit.calculate_unit_scale(model))
     except Exception:
         length_scale = 1.0
+    try:
+        area_scale = float(ifc_unit.calculate_unit_scale(model, "AREAUNIT"))
+    except Exception:
+        area_scale = length_scale * length_scale
+    try:
+        volume_scale = float(ifc_unit.calculate_unit_scale(model, "VOLUMEUNIT"))
+    except Exception:
+        volume_scale = length_scale * length_scale * length_scale
 
     units_info: dict[str, Any] = {
         "length_to_meter_scale": length_scale,
+        "area_to_m2_scale": area_scale,
+        "volume_to_m3_scale": volume_scale,
         "normalized_target": {"length": "m", "area": "m2", "volume": "m3"},
         "declared_units": [],
     }
@@ -142,6 +159,66 @@ def _extract_units(model: ifcopenshell.file) -> dict[str, Any]:
                     entry[attr.lower()] = str(v)
             units_info["declared_units"].append(entry)
     return units_info
+
+
+def _map_unit_scale(conversion: Any, length_scale: float | None) -> tuple[float | None, str | None]:
+    """Metres per unit of Eastings / Northings / OrthogonalHeight of an IfcMapConversion.
+
+    IFC gives them in the MapUnit of the target CRS; without a MapUnit the project length unit applies.
+    """
+    target = getattr(conversion, "TargetCRS", None)
+    map_unit = getattr(target, "MapUnit", None) if target is not None else None
+    if map_unit is not None:
+        try:
+            return float(ifc_unit.get_unit_scale(map_unit)), "MapUnit"
+        except Exception:
+            return None, "unreadable"  # give no scale rather than a wrong one
+    if length_scale is not None:
+        return float(length_scale), "project_length_unit"
+    return None, None
+
+
+def _extract_georeferencing(model: ifcopenshell.file, length_scale: float | None = None) -> dict[str, Any]:
+    """Extract IFC4+ IfcProjectedCRS / IfcMapConversion and IfcSite reference coordinates.
+
+    Each map conversion also gets `map_unit_scale` (metres per map unit) and `map_unit_source`, so
+    Eastings / Northings / OrthogonalHeight can be read in metres.
+    """
+    geo: dict[str, Any] = {"projected_crs": [], "map_conversions": [], "sites": []}
+    for cls_name, key in (("IfcProjectedCRS", "projected_crs"), ("IfcMapConversion", "map_conversions")):
+        try:
+            ents = list(model.by_type(cls_name))
+        except Exception:
+            ents = []
+        for ent in sorted(ents, key=lambda e: e.id()):
+            info = {}
+            for attr, val in ent.get_info(recursive=False).items():
+                if attr in ("id", "type", "SourceCRS", "TargetCRS"):
+                    continue
+                if val is not None:
+                    info[attr] = _clean_json_value(val)
+            info["step_id"] = ent.id()
+            info["ifc_class"] = ent.is_a()
+            if key == "map_conversions":
+                map_scale, map_source = _map_unit_scale(ent, length_scale)
+                if map_scale is not None:
+                    info["map_unit_scale"] = map_scale
+                    info["map_unit_source"] = map_source
+            geo[key].append(info)
+    for site in sorted(model.by_type("IfcSite"), key=lambda s: s.id()):
+        lat = getattr(site, "RefLatitude", None)
+        lon = getattr(site, "RefLongitude", None)
+        elev = getattr(site, "RefElevation", None)
+        if lat is not None or lon is not None or elev is not None:
+            geo["sites"].append({
+                "global_id": getattr(site, "GlobalId", None),
+                "name": getattr(site, "Name", None),
+                "ref_latitude": list(lat) if lat is not None else None,
+                "ref_longitude": list(lon) if lon is not None else None,
+                "ref_elevation": float(elev) if isinstance(elev, (int, float)) else None,
+            })
+    geo["has_map_conversion"] = bool(geo["map_conversions"])
+    return geo
 
 
 def _extract_authoring_metadata(model: ifcopenshell.file) -> dict[str, Any]:
@@ -179,9 +256,121 @@ def _format_unit_label(unit_ent: Any) -> str | None:
     return unit_ent.is_a()
 
 
+_DIM_ATTRS = (
+    "LengthExponent",
+    "MassExponent",
+    "TimeExponent",
+    "ElectricCurrentExponent",
+    "ThermodynamicTemperatureExponent",
+    "AmountOfSubstanceExponent",
+    "LuminousIntensityExponent",
+)
+
+
+def _unit_spec(unit_ent: Any) -> dict[str, Any] | None:
+    """Describe an explicit property or quantity unit well enough for the round-trip to rebuild it.
+
+    Covers SI, conversion-based (as a factor to the SI unit), derived and monetary units;
+    returns None for anything else (the `unit` label is still kept).
+    """
+    if unit_ent is None or not hasattr(unit_ent, "is_a"):
+        return None
+    try:
+        if unit_ent.is_a("IfcSIUnit"):
+            prefix = getattr(unit_ent, "Prefix", None)
+            return {
+                "ifc_class": "IfcSIUnit",
+                "unit_type": str(unit_ent.UnitType),
+                "prefix": str(prefix) if prefix else None,
+                "name": str(unit_ent.Name),
+            }
+        if unit_ent.is_a("IfcConversionBasedUnit"):
+            dims = getattr(unit_ent, "Dimensions", None)
+            spec: dict[str, Any] = {
+                "ifc_class": unit_ent.is_a(),
+                "unit_type": str(unit_ent.UnitType),
+                "name": str(unit_ent.Name),
+                "scale_to_si": float(ifc_unit.get_unit_scale(unit_ent)),
+                "dimensions": [int(getattr(dims, a, 0) or 0) for a in _DIM_ATTRS],
+            }
+            if unit_ent.is_a("IfcConversionBasedUnitWithOffset"):
+                spec["conversion_offset"] = float(unit_ent.ConversionOffset)
+            return spec
+        if unit_ent.is_a("IfcDerivedUnit"):
+            elements = []
+            for el in getattr(unit_ent, "Elements", None) or []:
+                sub = _unit_spec(getattr(el, "Unit", None))
+                if sub is None:
+                    return None
+                elements.append({"exponent": int(el.Exponent), "unit": sub})
+            # Elements is an unordered SET in IFC: sort so equal units always give equal specs
+            elements.sort(key=lambda e: json.dumps(e, sort_keys=True))
+            spec = {"ifc_class": "IfcDerivedUnit", "unit_type": str(unit_ent.UnitType), "elements": elements}
+            udt = getattr(unit_ent, "UserDefinedType", None)
+            if udt:
+                spec["user_defined_type"] = str(udt)
+            return spec
+        if unit_ent.is_a("IfcMonetaryUnit"):
+            return {"ifc_class": "IfcMonetaryUnit", "currency": str(unit_ent.Currency)}
+    except Exception:
+        return None
+    return None
+
+
+def _default_measure_type(val: Any) -> str | None:
+    """IFC type the round-trip writes for a plain JSON value when no measure type is recorded."""
+    if isinstance(val, bool):
+        return "IfcBoolean"
+    if isinstance(val, int):
+        return "IfcInteger"
+    if isinstance(val, float):
+        return "IfcReal"
+    if isinstance(val, str):
+        return "IfcLabel"
+    return None
+
+
+def _value_type_info(prop: Any) -> dict[str, Any]:
+    """Measure type and unit of one property or quantity, as the round-trip needs them.
+
+    `ifc_measure_type` (NominalValue / ListValues type) is written only when it differs from the
+    type the JSON value alone would give (text -> IfcLabel, whole number -> IfcInteger, decimal ->
+    IfcReal, true/false -> IfcBoolean), so compact JSON stays small. `unit` is the readable unit
+    label, `ifc_unit` the rebuildable unit description (see `_unit_spec`).
+    """
+    info: dict[str, Any] = {}
+    if prop.is_a("IfcPropertySingleValue"):
+        nv = getattr(prop, "NominalValue", None)
+        items = [nv] if nv is not None and hasattr(nv, "is_a") else []
+    elif prop.is_a("IfcPropertyListValue"):
+        items = [v for v in (getattr(prop, "ListValues", None) or []) if hasattr(v, "is_a")]
+    else:
+        items = []
+    types = {v.is_a() for v in items}
+    if len(types) == 1:
+        mtype = next(iter(types))
+        if any(mtype != _default_measure_type(_clean_json_value(v)) for v in items):
+            info["ifc_measure_type"] = mtype
+    unit = getattr(prop, "Unit", None)
+    label = _format_unit_label(unit)
+    if label:
+        info["unit"] = label
+    spec = _unit_spec(unit)
+    if spec:
+        info["ifc_unit"] = spec
+    return info
+
+
 def _index_material_properties(model: ifcopenshell.file) -> dict[str, dict[str, dict[str, Any]]]:
-    """Index material-level parameters (IfcMaterialProperties / IFC2X3 thermal/mechanical/general material props) by material name."""
+    """Index material-level parameters by material name (used by manifest vocabulary and roundtrip audit)."""
+    by_name, _by_id = _index_material_properties_both(model)
+    return by_name
+
+
+def _index_material_properties_both(model: ifcopenshell.file) -> tuple[dict[str, dict[str, dict[str, Any]]], dict[int, dict[str, dict[str, Any]]]]:
+    """Index material-level parameters by both material STEP ID (collision-free) and material name."""
     by_mat: dict[str, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(dict))
+    by_id: dict[int, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(dict))
     try:
         mat_props = list(model.by_type("IfcMaterialProperties"))
     except Exception:
@@ -189,11 +378,11 @@ def _index_material_properties(model: ifcopenshell.file) -> dict[str, dict[str, 
 
     for mp in mat_props:
         mat = getattr(mp, "Material", None)
-        mname = getattr(mat, "Name", None) if mat else None
-        if not mname:
+        if mat is None:
             continue
+        mname = getattr(mat, "Name", None)
+        mid = mat.id()
         set_name = getattr(mp, "Name", None) or mp.is_a()
-        # IFC4+ IfcMaterialProperties / IFC2X3 IfcExtendedMaterialProperties have `.Properties` / `.ExtendedProperties`
         prop_list = getattr(mp, "Properties", None) or getattr(mp, "ExtendedProperties", None) or []
         for p in prop_list:
             pname = getattr(p, "Name", None)
@@ -201,68 +390,94 @@ def _index_material_properties(model: ifcopenshell.file) -> dict[str, dict[str, 
                 continue
             if p.is_a("IfcPropertySingleValue"):
                 val = _clean_json_value(getattr(p, "NominalValue", None))
-                u = _format_unit_label(getattr(p, "Unit", None))
-                entry: dict[str, Any] = {"value": val}
-                if u:
-                    entry["unit"] = u
-                by_mat[str(mname)][str(set_name)][str(pname)] = entry
+                entry: dict[str, Any] = {"value": val, **_value_type_info(p)}
+                by_id[mid][str(set_name)][str(pname)] = entry
+                if mname:
+                    by_mat[str(mname)][str(set_name)][str(pname)] = entry
             elif p.is_a("IfcPropertyListValue"):
-                by_mat[str(mname)][str(set_name)][str(pname)] = {
-                    "value": _clean_json_value(getattr(p, "ListValues", None))
-                }
-        # IFC2X3 typed subclasses (IfcThermalMaterialProperties, IfcMechanicalMaterialProperties, IfcGeneralMaterialProperties, etc.)
+                entry = {"value": _clean_json_value(getattr(p, "ListValues", None)), **_value_type_info(p)}
+                by_id[mid][str(set_name)][str(pname)] = entry
+                if mname:
+                    by_mat[str(mname)][str(set_name)][str(pname)] = entry
         if not prop_list:
             skip = {"id", "type", "Material", "Name", "Description", "ExtendedProperties", "Properties"}
             for k, v in mp.get_info(recursive=False).items():
                 if k in skip or v is None:
                     continue
                 if isinstance(v, (bool, int, float, str)):
-                    by_mat[str(mname)][str(set_name)][str(k)] = {"value": v}
+                    by_id[mid][str(set_name)][str(k)] = {"value": v}
+                    if mname:
+                        by_mat[str(mname)][str(set_name)][str(k)] = {"value": v}
 
-    return {m: {s: dict(sorted(ps.items())) for s, ps in sorted(sets.items())} for m, sets in sorted(by_mat.items())}
+    by_name_out = {m: {s: dict(sorted(ps.items())) for s, ps in sorted(sets.items())} for m, sets in sorted(by_mat.items())}
+    by_id_out = {mid: {s: dict(sorted(ps.items())) for s, ps in sorted(sets.items())} for mid, sets in sorted(by_id.items())}
+    return by_name_out, by_id_out
 
 
-def _index_pset_value_metadata(model: ifcopenshell.file) -> dict[tuple[str, str], dict[str, Any]]:
-    """Index exact IFC quantity subtypes (IfcQuantityArea/Volume/Length...) and per-property units/subtypes."""
-    meta: dict[tuple[str, str], dict[str, Any]] = {}
+_LENGTH_MEASURES = {"IfcLengthMeasure", "IfcPositiveLengthMeasure", "IfcNonNegativeLengthMeasure"}
+_AREA_MEASURES = {"IfcAreaMeasure"}
+_VOLUME_MEASURES = {"IfcVolumeMeasure"}
+
+
+def _index_pset_value_metadata(model: ifcopenshell.file) -> tuple[dict[tuple[int, str], dict[str, Any]], dict[tuple[str, str], dict[str, Any]]]:
+    """Index exact IFC quantity subtypes, measure types, and per-property units keyed by (pset_step_id, prop_name)
+    so two same-name sets with different units never overwrite each other, plus safe name fallback."""
+    by_id: dict[tuple[int, str], dict[str, Any]] = {}
+    by_name_candidates: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for qset in model.by_type("IfcElementQuantity"):
         qname = getattr(qset, "Name", None)
         if not qname:
             continue
+        qid = qset.id()
         for q in getattr(qset, "Quantities", None) or []:
             k = getattr(q, "Name", None)
             if not k:
                 continue
             info: dict[str, Any] = {"ifc_quantity_type": q.is_a()}
-            u = _format_unit_label(getattr(q, "Unit", None))
+            q_unit = getattr(q, "Unit", None)
+            u = _format_unit_label(q_unit)
             if u:
                 info["unit"] = u
-            meta[(str(qname), str(k))] = info
+            q_spec = _unit_spec(q_unit)
+            if q_spec:
+                info["ifc_unit"] = q_spec
+            by_id[(qid, str(k))] = info
+            by_name_candidates[(str(qname), str(k))].append(info)
 
     for pset in model.by_type("IfcPropertySet"):
         pname = getattr(pset, "Name", None)
         if not pname:
             continue
+        pid = pset.id()
         for p in getattr(pset, "HasProperties", None) or []:
             k = getattr(p, "Name", None)
             if not k:
                 continue
             pcls = p.is_a()
-            u = _format_unit_label(getattr(p, "Unit", None))
             info = {}
             if pcls != "IfcPropertySingleValue":
                 info["ifc_property_type"] = pcls
-            if u:
-                info["unit"] = u
-            if info:
-                meta[(str(pname), str(k))] = info
-    return meta
+            # Original measure type (when the JSON value alone would not give it back) and unit
+            info.update(_value_type_info(p))
+            # Register plain values too (empty info): otherwise the name fallback would give this
+            # property the measure type of a same-named property on another object.
+            by_id[(pid, str(k))] = info
+            by_name_candidates[(str(pname), str(k))].append(info)
+
+    # Only expose name-level fallback when all definitions agree (no silent cross-element unit overwrite).
+    by_name: dict[tuple[str, str], dict[str, Any]] = {}
+    for key, infos in by_name_candidates.items():
+        first = infos[0]
+        if all(x == first for x in infos[1:]):
+            by_name[key] = first
+    return by_id, by_name
 
 
 def _extract_materials(
     entity: Any,
     length_scale: float,
     mat_props_index: dict[str, dict[str, dict[str, Any]]] | None = None,
+    mat_props_by_id: dict[int, dict[str, dict[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
     """Extract materials / layer sets / constituent sets / profile sets cleanly, including material-level properties."""
     mat = ifc_element.get_material(entity, should_inherit=True)
@@ -271,7 +486,10 @@ def _extract_materials(
 
     out: list[dict[str, Any]] = []
 
-    def _attach_mat_props(entry: dict[str, Any]) -> dict[str, Any]:
+    def _attach_mat_props(entry: dict[str, Any], mat_ent: Any = None) -> dict[str, Any]:
+        if mat_props_by_id and mat_ent is not None and mat_ent.id() in mat_props_by_id:
+            entry["material_properties"] = mat_props_by_id[mat_ent.id()]
+            return entry
         mname = entry.get("name")
         if mat_props_index and mname and str(mname) in mat_props_index:
             entry["material_properties"] = mat_props_index[str(mname)]
@@ -289,7 +507,8 @@ def _extract_materials(
                     if isinstance(thickness, (int, float))
                     else None,
                     "is_ventilated": getattr(layer, "IsVentilated", None),
-                }
+                },
+                m,
             )
         )
 
@@ -300,7 +519,8 @@ def _extract_materials(
                     "name": getattr(mat, "Name", None),
                     "category": getattr(mat, "Category", None),
                     "layer_thickness_m": None,
-                }
+                },
+                mat,
             )
         )
     elif mat.is_a("IfcMaterialLayerSetUsage"):
@@ -320,7 +540,8 @@ def _extract_materials(
                         "constituent_name": getattr(c, "Name", None),
                         "category": getattr(c, "Category", None),
                         "fraction": getattr(c, "Fraction", None),
-                    }
+                    },
+                    m,
                 )
             )
     elif mat.is_a("IfcMaterialProfileSetUsage"):
@@ -332,7 +553,8 @@ def _extract_materials(
                     {
                         "name": getattr(m, "Name", None) if m else getattr(p, "Name", None),
                         "profile_name": getattr(p, "Name", None),
-                    }
+                    },
+                    m,
                 )
             )
     elif mat.is_a("IfcMaterialProfileSet"):
@@ -343,19 +565,38 @@ def _extract_materials(
                     {
                         "name": getattr(m, "Name", None) if m else getattr(p, "Name", None),
                         "profile_name": getattr(p, "Name", None),
-                    }
+                    },
+                    m,
                 )
             )
     elif mat.is_a("IfcMaterialList"):
         for m in getattr(mat, "Materials", None) or []:
             out.append(
-                _attach_mat_props({"name": getattr(m, "Name", None), "category": getattr(m, "Category", None)})
+                _attach_mat_props({"name": getattr(m, "Name", None), "category": getattr(m, "Category", None)}, m)
             )
     return out
 
 
+# Attributes that compact JSON writes as top-level keys of an element (name, description, ...).
+_CORE_ATTRIBUTES = {"id", "type", "GlobalId", "Name", "Description", "ObjectType", "Tag", "PredefinedType"}
+
+
+def _extract_all_attributes(entity: Any) -> dict[str, Any]:
+    """Every direct attribute of the entity's IFC class, in schema order (compact JSON).
+
+    Unset attributes are written as null, so the structure is the same for every object of a class.
+    References to other entities (owner history, placement, representation, ...) are written as
+    `{ifc_class, global_id, step_id}`; geometry itself is not expanded.
+    """
+    return {k: _clean_json_value(v) for k, v in entity.get_info(recursive=False).items() if k not in _CORE_ATTRIBUTES}
+
+
 def _extract_direct_attributes(entity: Any) -> dict[str, Any]:
-    """Extract non-null direct scalar/enum/tuple attributes (e.g. LongName, OverallWidth, OperationType, CompositionType)."""
+    """Extract non-null direct scalar/enum/tuple attributes (e.g. LongName, OverallWidth, OperationType, CompositionType).
+
+    Used for the manifest's spatial tree and for the round-trip comparison, where references
+    (STEP ids differ between the two files) cannot be compared.
+    """
     skip = {
         "id",
         "type",
@@ -384,12 +625,125 @@ def _extract_direct_attributes(entity: Any) -> dict[str, Any]:
     return attrs
 
 
+def _index_direct_property_definitions(model: ifcopenshell.file) -> dict[int, list[Any]]:
+    """Property sets and quantity sets attached to each object through IfcRelDefinesByProperties."""
+    out: dict[int, list[Any]] = defaultdict(list)
+    for rel in model.by_type("IfcRelDefinesByProperties"):
+        pdef = getattr(rel, "RelatingPropertyDefinition", None)
+        if pdef is None or not pdef.is_a("IfcPropertySetDefinition"):
+            continue
+        for obj in getattr(rel, "RelatedObjects", None) or []:
+            out[obj.id()].append(pdef)
+    return out
+
+
+def duplicate_pset_key(name: str, global_id: str | None, step_id: int) -> str:
+    """Key of one copy of a property set whose name repeats on an object: `<Name> #<GlobalId>`."""
+    return f"{name} #{global_id or step_id}"
+
+
+def _owner_info(pdef: Any) -> dict[str, Any]:
+    oh = getattr(pdef, "OwnerHistory", None)
+    if oh is None:
+        return {"creation_date": None, "application": None, "application_version": None}
+    app = getattr(oh, "OwningApplication", None)
+    return {
+        "creation_date": getattr(oh, "CreationDate", None),
+        "application": getattr(app, "ApplicationFullName", None) if app is not None else None,
+        "application_version": getattr(app, "Version", None) if app is not None else None,
+    }
+
+
+def _attach_si(slot: dict[str, Any], units: dict[str, Any] | None) -> None:
+    """Add `si_value` and `si_unit` next to raw `value` for typed quantities and length/area/volume properties."""
+    if not units or slot.get("unit"):
+        return  # per-property explicit unit override kept raw unless converted explicitly
+    val = slot.get("value")
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return
+    qtype = slot.get("ifc_quantity_type")
+    mtype = slot.get("ifc_measure_type")
+    if qtype == "IfcQuantityLength" or mtype in _LENGTH_MEASURES:
+        slot["si_value"] = round(float(val) * float(units.get("length_to_meter_scale", 1.0)), 6)
+        slot["si_unit"] = "m"
+    elif qtype == "IfcQuantityArea" or mtype in _AREA_MEASURES:
+        slot["si_value"] = round(float(val) * float(units.get("area_to_m2_scale", 1.0)), 6)
+        slot["si_unit"] = "m2"
+    elif qtype == "IfcQuantityVolume" or mtype in _VOLUME_MEASURES:
+        slot["si_value"] = round(float(val) * float(units.get("volume_to_m3_scale", 1.0)), 6)
+        slot["si_unit"] = "m3"
+
+
+def _split_duplicate_property_sets(
+    pdefs: list[Any],
+    psets: dict[str, Any],
+    qtos: dict[str, Any],
+    value_meta_by_id: dict[tuple[int, str], dict[str, Any]] | None = None,
+    units: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Keep property sets that share a name on one object apart; never merge them.
+
+    `ifcopenshell.util.element.get_psets` returns one entry per name, so a second set of the same
+    name overwrites the first. For such names the merged entry is replaced by one entry per copy,
+    keyed `<Name> #<GlobalId>`, and the object gets a `duplicate_property_sets` note that a person
+    can use to decide whether the copies may be merged (other versions, other authoring dates).
+    """
+    by_name: dict[str, list[Any]] = defaultdict(list)
+    for pdef in pdefs:
+        name = getattr(pdef, "Name", None)
+        if name:
+            by_name[str(name)].append(pdef)
+    notes: list[dict[str, Any]] = []
+    for name in sorted(n for n, group in by_name.items() if len(group) > 1):
+        group = sorted(by_name[name], key=lambda p: p.id())
+        target = qtos if all(p.is_a("IfcElementQuantity") for p in group) else psets
+        inherited = {k: v for k, v in (target.pop(name, None) or {}).items()
+                     if isinstance(v, dict) and v.get("source") == "type_inherited"}
+        keys, values_by_copy = [], []
+        for pdef in group:
+            key = duplicate_pset_key(name, getattr(pdef, "GlobalId", None), pdef.id())
+            props = ifc_element.get_property_definition(pdef) or {}
+            entry: dict[str, Any] = {}
+            for k, v in sorted(props.items()):
+                if k == "id":
+                    continue
+                slot: dict[str, Any] = {"value": _clean_json_value(v), "source": "direct"}
+                if value_meta_by_id and (pdef.id(), k) in value_meta_by_id:
+                    slot.update(value_meta_by_id[(pdef.id(), k)])
+                _attach_si(slot, units)
+                entry[k] = slot
+            target[key] = entry
+            keys.append(key)
+            values_by_copy.append({k: v["value"] for k, v in entry.items()})
+        if inherited:
+            target[name] = inherited  # values from the type stay under the plain name
+        prop_names = sorted({k for vals in values_by_copy for k in vals})
+        in_copies = {k: [vals[k] for vals in values_by_copy if k in vals] for k in prop_names}
+        # the same property in two or more copies with different values: a real disagreement
+        differing = [k for k, vals in in_copies.items() if len(vals) > 1 and len({repr(v) for v in vals}) > 1]
+        # properties that only one copy has (authoring tools often split instance and type values this way)
+        one_copy = [k for k, vals in in_copies.items() if len(vals) == 1]
+        notes.append({
+            "name": name,
+            "keys": keys,
+            "pset_global_ids": [getattr(p, "GlobalId", None) for p in group],
+            "owner_history": [_owner_info(p) for p in group],
+            "differing_properties": differing,
+            "properties_in_one_copy": one_copy,
+            "shares_properties": any(len(vals) > 1 for vals in in_copies.values()),
+        })
+    return notes
+
+
 def _extract_psets_with_provenance(
     entity: Any,
     value_meta: dict[tuple[str, str], dict[str, Any]] | None = None,
+    value_meta_by_id: dict[tuple[int, str], dict[str, Any]] | None = None,
+    units: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return (properties_dict, quantities_dict) tagging direct vs. type_inherited provenance,
-    exact `ifc_quantity_type` (for non-English quantities), and per-property `unit`/`ifc_property_type`.
+    exact `ifc_quantity_type` (for non-English quantities), per-property `unit`/`ifc_property_type`,
+    and SI values (`si_value`/`si_unit`) alongside raw `value`.
     """
     direct_qtos = ifc_element.get_psets(entity, qtos_only=True, should_inherit=False) or {}
     all_qtos = ifc_element.get_psets(entity, qtos_only=True, should_inherit=True) or {}
@@ -405,6 +759,7 @@ def _extract_psets_with_provenance(
         for pset_name in sorted(combined.keys()):
             props = combined[pset_name]
             direct_props = direct.get(pset_name, {})
+            pset_id = props.get("id")
             cleaned_pset: dict[str, Any] = {}
             for k in sorted(props.keys()):
                 if k == "id":
@@ -412,8 +767,11 @@ def _extract_psets_with_provenance(
                 v = props[k]
                 source = "direct" if k in direct_props else "type_inherited"
                 slot: dict[str, Any] = {"value": _clean_json_value(v), "source": source}
-                if value_meta and (pset_name, k) in value_meta:
+                if value_meta_by_id and isinstance(pset_id, int) and (pset_id, k) in value_meta_by_id:
+                    slot.update(value_meta_by_id[(pset_id, k)])
+                elif value_meta and (pset_name, k) in value_meta:
                     slot.update(value_meta[(pset_name, k)])
+                _attach_si(slot, units)
                 cleaned_pset[k] = slot
             if cleaned_pset:
                 merged[pset_name] = cleaned_pset
@@ -443,6 +801,15 @@ def _build_relation_maps(model: ifcopenshell.file) -> dict[str, Any]:
         for el in getattr(rel, "RelatedElements", None) or []:
             container_by_el[el.id()] = container
             contained_by_spatial[container.id()].append(el)
+
+    referenced_in_spatial_by_el: dict[int, list[str]] = defaultdict(list)
+    for rel in model.by_type("IfcRelReferencedInSpatialStructure"):
+        struct = getattr(rel, "RelatingStructure", None)
+        if struct is None:
+            continue
+        sid = getattr(struct, "GlobalId", None) or f"#{struct.id()}"
+        for el in getattr(rel, "RelatedElements", None) or []:
+            referenced_in_spatial_by_el[el.id()].append(sid)
 
     opening_host: dict[int, Any] = {}
     element_openings: dict[int, list[Any]] = defaultdict(list)
@@ -489,6 +856,9 @@ def _build_relation_maps(model: ifcopenshell.file) -> dict[str, Any]:
         ref_src = getattr(ref, "ReferencedSource", None)
         if ref_src is not None:
             entry["system"] = getattr(ref_src, "Name", None)
+        from .bsdd import enrich_classification
+
+        entry = enrich_classification(entry)
         for obj in getattr(rel, "RelatedObjects", None) or []:
             classifications_by_el[obj.id()].append(entry)
 
@@ -519,11 +889,40 @@ def _build_relation_maps(model: ifcopenshell.file) -> dict[str, Any]:
         for obj in getattr(rel, "RelatedObjects", None) or []:
             documents_by_el[obj.id()].append(d_entry)
 
+    # Ports: host element (IFC4 IfcRelNests, IFC2x3 IfcRelConnectsPortToElement) and connected ports.
+    port_host: dict[int, Any] = {}
+    ports_by_el: dict[int, list[str]] = defaultdict(list)
+
+    def _host_port(host: Any, port: Any) -> None:
+        if host is None or port is None or not port.is_a("IfcPort"):
+            return
+        port_host[port.id()] = host
+        ports_by_el[host.id()].append(getattr(port, "GlobalId", None) or f"#{port.id()}")
+
+    for rel in model.by_type("IfcRelNests"):
+        for obj in getattr(rel, "RelatedObjects", None) or []:
+            _host_port(getattr(rel, "RelatingObject", None), obj)
+    try:
+        for rel in model.by_type("IfcRelConnectsPortToElement"):
+            _host_port(getattr(rel, "RelatedElement", None), getattr(rel, "RelatingPort", None))
+    except RuntimeError:  # not in this schema
+        pass
+    port_links: dict[int, list[str]] = defaultdict(list)
+    for rel in model.by_type("IfcRelConnectsPorts"):
+        a, b = getattr(rel, "RelatingPort", None), getattr(rel, "RelatedPort", None)
+        if a is not None and b is not None:
+            port_links[a.id()].append(getattr(b, "GlobalId", None) or f"#{b.id()}")
+            port_links[b.id()].append(getattr(a, "GlobalId", None) or f"#{a.id()}")
+
     return {
+        "port_host": port_host,
+        "ports_by_el": ports_by_el,
+        "port_links": port_links,
         "parent_by_agg": parent_by_agg,
         "children_by_agg": children_by_agg,
         "container_by_el": container_by_el,
         "contained_by_spatial": contained_by_spatial,
+        "referenced_in_spatial_by_el": referenced_in_spatial_by_el,
         "opening_host": opening_host,
         "element_openings": element_openings,
         "fills_opening": fills_opening,
@@ -639,7 +1038,7 @@ def _classify_step_entity(entity: Any, extracted_ids: set[int]) -> str:
         return "extracted_semantic"
     if cls.startswith("IfcRel"):
         return "relationship_entities"
-    if cls.startswith("IfcProperty") or cls.startswith("IfcPhysical") or cls.startswith("IfcElementQuantity") or cls.startswith("IfcMaterial") or cls.startswith("IfcClassification"):
+    if cls.startswith("IfcProperty") or cls.startswith("IfcPhysical") or cls.startswith("IfcQuantity") or cls.startswith("IfcElementQuantity") or cls.startswith("IfcMaterial") or cls.startswith("IfcClassification"):
         return "property_and_material_entities"
     if cls.startswith(_GEOMETRY_PREFIXES):
         return "abstracted_geometry"
@@ -650,8 +1049,16 @@ def _classify_step_entity(entity: Any, extracted_ids: set[int]) -> str:
     return "unmapped_other"
 
 
-def _build_spatial_tree(model: ifcopenshell.file, rels: dict[str, Any], length_scale: float) -> list[dict[str, Any]]:
-    """Build deterministic hierarchical spatial skeleton for 00_manifest.json."""
+def _build_spatial_tree(
+    model: ifcopenshell.file,
+    rels: dict[str, Any],
+    length_scale: float,
+    value_meta: dict[tuple[str, str], dict[str, Any]] | None = None,
+    value_meta_by_id: dict[tuple[int, str], dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Build deterministic hierarchical spatial skeleton for 00_manifest.json.
+
+    `value_meta` / `value_meta_by_id` carry measure types and units of IfcProject property sets."""
 
     def _node(obj: Any, seen: set[int]) -> dict[str, Any]:
         seen.add(obj.id())
@@ -665,7 +1072,7 @@ def _build_spatial_tree(model: ifcopenshell.file, rels: dict[str, Any], length_s
         if attrs:
             node["attributes"] = attrs
         if obj.is_a("IfcProject"):
-            p_psets, p_qtos = _extract_psets_with_provenance(obj)
+            p_psets, p_qtos = _extract_psets_with_provenance(obj, value_meta, value_meta_by_id)
             if p_psets:
                 node["properties"] = p_psets
             if p_qtos:
@@ -676,10 +1083,18 @@ def _build_spatial_tree(model: ifcopenshell.file, rels: dict[str, Any], length_s
         contained = rels["contained_by_spatial"].get(obj.id(), [])
         node["contained_element_count"] = len(contained)
 
+        def _is_spatial_node(obj_c: Any) -> bool:
+            if obj_c.is_a("IfcSpatialStructureElement"):
+                return True
+            try:
+                return bool(obj_c.is_a("IfcSpatialElement"))
+            except Exception:
+                return False
+
         children = [
             c
             for c in rels["children_by_agg"].get(obj.id(), [])
-            if c.is_a("IfcSpatialStructureElement") and c.id() not in seen
+            if _is_spatial_node(c) and c.id() not in seen
         ]
         # Sort storeys by elevation then name, others by name then step_id
         children.sort(
@@ -706,20 +1121,16 @@ def parse_ifc_to_compact(
     meta = _extract_authoring_metadata(model)
     units = _extract_units(model)
     length_scale = units["length_to_meter_scale"]
+    georef = _extract_georeferencing(model, length_scale)
     rels = _build_relation_maps(model)
-    mat_props_index = _index_material_properties(model)
-    pset_value_meta = _index_pset_value_metadata(model)
+    mat_props_index, mat_props_by_id = _index_material_properties_both(model)
+    pset_meta_by_id, pset_value_meta = _index_pset_value_metadata(model)
 
-    # Collect semantic targets: spatial elements, building/MEP products, systems, zones, types
-    semantic_entities: list[Any] = []
-    seen_ids: set[int] = set()
-    for base_type in ("IfcSpatialStructureElement", "IfcElement", "IfcSystem", "IfcZone", "IfcTypeObject"):
-        for ent in model.by_type(base_type):
-            if ent.id() not in seen_ids:
-                seen_ids.add(ent.id())
-                semantic_entities.append(ent)
+    # Objects of the compact scope (scope.py): project, products incl. ports, groups, types.
     # Deterministic ordering: class -> GlobalId -> step_id
-    semantic_entities.sort(key=lambda e: (e.is_a(), str(getattr(e, "GlobalId", "") or ""), e.id()))
+    semantic_entities = compact_entities(model)
+    seen_ids: set[int] = {e.id() for e in semantic_entities}
+    direct_psets_by_el = _index_direct_property_definitions(model)
 
     geom_settings = None
     if config.geometry == "bbox":
@@ -741,6 +1152,9 @@ def parse_ifc_to_compact(
     system_names: list[str] = []
     warnings: list[dict[str, Any]] = []
     global_id_counts: Counter[str] = Counter()
+    duplicate_pset_elements: Counter[str] = Counter()
+    duplicate_pset_differing: Counter[str] = Counter()
+    duplicate_pset_disjoint: Counter[str] = Counter()
 
     for ent in semantic_entities:
         cls = ent.is_a()
@@ -751,13 +1165,23 @@ def parse_ifc_to_compact(
         else:
             warnings.append({"code": "missing_global_id", "step_id": ent.id(), "ifc_class": cls})
 
-        psets, qtos = _extract_psets_with_provenance(ent, pset_value_meta)
+        psets, qtos = _extract_psets_with_provenance(ent, pset_value_meta, pset_meta_by_id, units)
+        duplicate_sets = _split_duplicate_property_sets(direct_psets_by_el.get(ent.id(), []), psets, qtos, pset_meta_by_id, units)
+        for dup in duplicate_sets:
+            duplicate_pset_elements[dup["name"]] += 1
+            if dup["differing_properties"]:
+                duplicate_pset_differing[dup["name"]] += 1
+            if not dup["shares_properties"]:
+                duplicate_pset_disjoint[dup["name"]] += 1
+            warnings.append({"code": "duplicate_pset_name", "global_id": gid, "step_id": ent.id(),
+                             "ifc_class": cls, "name": dup["name"], "keys": dup["keys"]})
+        base_name = {key: dup["name"] for dup in duplicate_sets for key in dup["keys"]}
         for pn, pv in psets.items():
-            pset_catalog[pn].update(pv.keys())
+            pset_catalog[base_name.get(pn, pn)].update(pv.keys())
         for qn, qv in qtos.items():
-            qto_catalog[qn].update(qv.keys())
+            qto_catalog[base_name.get(qn, qn)].update(qv.keys())
 
-        mats = _extract_materials(ent, length_scale, mat_props_index)
+        mats = _extract_materials(ent, length_scale, mat_props_index, mat_props_by_id)
         for m in mats:
             if m.get("name"):
                 material_names[str(m["name"])] += 1
@@ -798,11 +1222,19 @@ def parse_ifc_to_compact(
         rel_shortcuts: dict[str, Any] = {}
         if sp_info["spatial_container_id"]:
             rel_shortcuts["spatial_container_id"] = sp_info["spatial_container_id"]
+        def _is_sp(obj_x: Any) -> bool:
+            if obj_x.is_a("IfcSpatialStructureElement"):
+                return True
+            try:
+                return bool(obj_x.is_a("IfcSpatialElement"))
+            except Exception:
+                return False
+
         agg_parent = rels["parent_by_agg"].get(ent.id())
-        if agg_parent is not None and not ent.is_a("IfcSpatialStructureElement"):
+        if agg_parent is not None and not _is_sp(ent):
             rel_shortcuts["decomposes_parent"] = getattr(agg_parent, "GlobalId", None) or f"#{agg_parent.id()}"
         agg_children = [
-            c for c in rels["children_by_agg"].get(ent.id(), []) if not c.is_a("IfcSpatialStructureElement")
+            c for c in rels["children_by_agg"].get(ent.id(), []) if not _is_sp(c)
         ]
         if agg_children:
             rel_shortcuts["has_parts"] = sorted(
@@ -827,6 +1259,15 @@ def parse_ifc_to_compact(
             rel_shortcuts["bounded_by_elements"] = sorted(rels["space_bounded_by"][ent.id()])
         if ent.id() in rels["groups_by_el"]:
             rel_shortcuts["groups"] = rels["groups_by_el"][ent.id()]
+        if ent.id() in rels["port_host"]:
+            host = rels["port_host"][ent.id()]
+            rel_shortcuts["nested_in"] = getattr(host, "GlobalId", None) or f"#{host.id()}"
+        if ent.id() in rels["ports_by_el"]:
+            rel_shortcuts["has_ports"] = sorted(rels["ports_by_el"][ent.id()])
+        if ent.id() in rels["port_links"]:
+            rel_shortcuts["connected_to"] = sorted(rels["port_links"][ent.id()])
+        if ent.id() in rels["referenced_in_spatial_by_el"]:
+            rel_shortcuts["referenced_in_spatial"] = sorted(set(rels["referenced_in_spatial_by_el"][ent.id()]))
 
         # Geometry proxy (default: none — fast path!)
         geom_proxy = None
@@ -841,7 +1282,7 @@ def parse_ifc_to_compact(
             else:
                 geom_proxy = _extract_geometry_proxy(ent, config.geometry, length_scale)
 
-        direct_attrs = _extract_direct_attributes(ent)
+        direct_attrs = _extract_all_attributes(ent)
 
         documents = rels["documents_by_el"].get(ent.id(), [])
 
@@ -867,6 +1308,8 @@ def parse_ifc_to_compact(
             "materials": mats,
             "classifications": classifications,
         }
+        if duplicate_sets:
+            rec["duplicate_property_sets"] = duplicate_sets
         if documents:
             rec["documents"] = documents
         if geom_proxy is not None:
@@ -889,7 +1332,7 @@ def parse_ifc_to_compact(
         if bucket == "unmapped_other":
             unmapped_classes[ent.is_a()] += 1
 
-    # Urban extension readiness probe (building-first Phase 1, urban-ready hooks)
+    # Urban extension readiness probe (building first, hooks for urban scale)
     building_count = len(model.by_type("IfcBuilding"))
     site_count = len(model.by_type("IfcSite"))
     facility_count = len(model.by_type("IfcFacility")) if "IFC4X3" in meta["schema"].upper() else 0
@@ -904,11 +1347,36 @@ def parse_ifc_to_compact(
         "unmapped_classes": dict(sorted(unmapped_classes.items())),
         "warning_count": len(warnings),
         "warnings": warnings[:200],  # cap inline warnings; full count preserved
+        # Property sets with the same name on one object: kept apart, for a person to review.
+        "duplicate_property_sets": {
+            name: {
+                "elements": duplicate_pset_elements[name],
+                "differing_elements": duplicate_pset_differing[name],
+                "disjoint_elements": duplicate_pset_disjoint[name],
+            }
+            for name in sorted(duplicate_pset_elements)
+        },
     }
+
+    import os
+    from datetime import datetime, timezone
+    from . import __version__
+    from .contract import card_check
+
+    if config.generated_at or os.environ.get("SOURCE_DATE_EPOCH", "").strip().isdigit():
+        run_ts = card_check.resolve_generated_at(config.generated_at)
+    else:
+        run_ts = datetime.fromtimestamp(source_path.stat().st_mtime, tz=timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     manifest = {
         "format": "haparchida-ifc-manifest",
-        "format_version": "0.1.0",
+        "format_version": "0.2.0",
+        "producer": {
+            "tool": "haparchida-ifc-json",
+            "version": __version__,
+            "schema": "ifc.manifest/1",
+            "generated_at": run_ts,
+        },
         "scope": config.scope,
         "source": {
             "filename": source_path.name,
@@ -917,7 +1385,8 @@ def parse_ifc_to_compact(
             **meta,
         },
         "units": units,
-        "spatial_tree": _build_spatial_tree(model, rels, length_scale),
+        "georeferencing": georef,
+        "spatial_tree": _build_spatial_tree(model, rels, length_scale, pset_value_meta, pset_meta_by_id),
         "urban_extension_hooks": {
             "site_count": site_count,
             "building_count": building_count,
@@ -938,8 +1407,15 @@ def parse_ifc_to_compact(
 
     compact_doc = {
         "format": "haparchida-ifc-compact-json",
-        "format_version": "0.1.0",
+        "format_version": "0.2.0",
+        "producer": {
+            "tool": "haparchida-ifc-json",
+            "version": __version__,
+            "schema": "ifc.compact/1",
+            "generated_at": run_ts,
+        },
         "schema": meta["schema"],
+        "ifc_schema": meta["schema"],
         "source_file": source_path.name,
         "geometry_mode": config.geometry,
         "element_count": len(elements_out),

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""End-to-end Phase 1 conversion pipeline."""
+"""End-to-end conversion pipeline."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ from pathlib import Path
 
 import ifcopenshell
 
+from .card_writer import write_ifc_card
 from .chunker import write_rag_chunks
 from .compare import compare_outputs, render_comparison_markdown
+from .context import apply_registry_context
 from .graph import export_bot_graph_csv
 from .ifcjson_writer import build_light_ifcjson, build_strict_ifcjson
 from .md_writer import write_markdown_atlas
@@ -54,7 +56,7 @@ def convert_ifc(
 
     files_written: dict[str, str] = {}
 
-    # Storey-level JSON slicing (Phase 2)
+    # Storey-level JSON slicing
     slice_index = None
     if cfg.slice_storeys and cfg.profile in ("all", "compact"):
         slice_index = write_storey_json_slices(out, manifest, compact_doc)
@@ -108,7 +110,7 @@ def convert_ifc(
         files_written["comparison_diff_md"] = str(diff_md_path)
         comparison_summary = diff_report["summary"]
 
-    # Structured Markdown Atlas: Overview + Storeys + Disciplines (Fachplaner) + Schedules (Phase 3)
+    # Structured Markdown Atlas: Overview + Storeys + Disciplines (Fachplaner) + Schedules
     if cfg.markdown:
         md_info = write_markdown_atlas(out, manifest, compact_doc, discipline_counts, slice_index)
         files_written["overview_md"] = md_info["overview_md"]
@@ -116,7 +118,7 @@ def convert_ifc(
         files_written["spaces_csv"] = md_info["spaces_csv"]
         files_written["elements_summary_csv"] = md_info["elements_summary_csv"]
 
-    # RAG-ready .chunks.jsonl (Phase 4a)
+    # RAG-ready .chunks.jsonl
     if cfg.rag_chunks:
         rag_info = write_rag_chunks(
             out,
@@ -129,7 +131,7 @@ def convert_ifc(
         files_written["chunks_jsonl"] = rag_info["chunks_jsonl"]
         manifest["audit"]["rag_chunk_count"] = rag_info["chunk_count"]
 
-    # Zero-DB BOT-aligned Knowledge Graph CSVs (Phase 4b)
+    # Zero-DB BOT-aligned Knowledge Graph CSVs
     if cfg.graph:
         g_info = export_bot_graph_csv(out, model, compact_doc)
         files_written["graph_nodes_csv"] = g_info["nodes_csv"]
@@ -155,9 +157,38 @@ def convert_ifc(
         manifest["audit"]["roundtrip_verdict"] = rt_info["verdict"]
         manifest["audit"]["roundtrip_errors"] = rt_info["summary"]["total_errors_recorded"]
 
-    # Re-write manifest with final RAG, Graph & Round-Trip counts
-    if cfg.rag_chunks or cfg.graph or cfg.roundtrip_audit:
+    # Optional --context feedback loop (non-destructive fills & cross-checks)
+    context_info: dict = {}
+    if cfg.context_file is not None:
+        context_info = apply_registry_context(manifest, compact_doc, cfg.context_file)
+        if context_info.get("context_fills"):
+            manifest["context_fills"] = context_info["context_fills"]
+        if context_info.get("cross_checks"):
+            manifest["cross_checks"] = context_info["cross_checks"]
+        if context_info.get("warnings"):
+            manifest["audit"].setdefault("warnings", []).extend(
+                {"code": "context_warning", "message": w} for w in context_info["warnings"]
+            )
+
+    # Re-write manifest with final RAG, Graph, Round-Trip & Context counts
+    if cfg.rag_chunks or cfg.graph or cfg.roundtrip_audit or cfg.context_file is not None:
         _write_json(manifest_path, manifest)
+
+    # Native haparchida.card/1 output
+    compact_fname = f"{slug}.compact.json" if "compact_json" in files_written else None
+    card_path = write_ifc_card(
+        manifest,
+        compact_doc,
+        out,
+        slug,
+        manifest_filename=manifest_path.name,
+        compact_filename=compact_fname,
+        generated_at=cfg.generated_at,
+        context_meta=context_info.get("context_meta"),
+        context_claims_by_ref=context_info.get("context_claims_by_ref"),
+        warnings=context_info.get("warnings"),
+    )
+    files_written["card_json"] = str(card_path)
 
     elapsed = round(time.perf_counter() - t0, 3)
     return ConversionResult(

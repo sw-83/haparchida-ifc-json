@@ -1,12 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Fetch open, cite-acceptable research IFC benchmark models and run Phase 1 try-and-fail analysis.
+"""Fetch open, cite-acceptable research IFC benchmark models and run the converter on them.
 
 Models are downloaded into benchmarks/models/ (git-ignored) and NEVER committed to git.
 See THIRD_PARTY_NOTICES.md for exact attribution & licenses.
+
+Options (all optional; the defaults keep everything under benchmarks/):
+  --models-dir DIR   where the IFC models are read from or downloaded to
+  --output-dir DIR   where the per-model conversion outputs are written
+  --report-dir DIR   where benchmark_results.json and BENCHMARK_REPORT.md are written
+  --only ID [ID ...] run only these benchmark ids (fzk_haus, duplex, schependomlaan)
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import urllib.request
@@ -69,12 +76,30 @@ def download_if_missing(item: dict[str, str], models_dir: Path) -> Path | None:
         return None
 
 
-def main() -> int:
-    models_dir = REPO_ROOT / "benchmarks" / "models"
-    out_root = REPO_ROOT / "benchmarks" / "output"
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Download the public benchmark IFC models and convert them.")
+    parser.add_argument("--models-dir", type=Path, default=REPO_ROOT / "benchmarks" / "models",
+                        help="Folder the IFC models are read from or downloaded to (default: benchmarks/models).")
+    parser.add_argument("--output-dir", type=Path, default=REPO_ROOT / "benchmarks" / "output",
+                        help="Folder for the per-model conversion outputs (default: benchmarks/output).")
+    parser.add_argument("--report-dir", type=Path, default=REPO_ROOT / "benchmarks",
+                        help="Folder for benchmark_results.json and BENCHMARK_REPORT.md (default: benchmarks).")
+    parser.add_argument("--only", nargs="+", choices=[b["id"] for b in BENCHMARKS], metavar="ID",
+                        help="Run only these benchmark ids: " + ", ".join(b["id"] for b in BENCHMARKS) + ".")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    models_dir = args.models_dir
+    out_root = args.output_dir
+    report_dir = args.report_dir
+    report_dir.mkdir(parents=True, exist_ok=True)
     results: list[dict[str, Any]] = []
 
     for item in BENCHMARKS:
+        if args.only and item["id"] not in args.only:
+            continue
         ifc_path = download_if_missing(item, models_dir)
         if ifc_path is None:
             results.append({"id": item["id"], "name": item["name"], "status": "download_failed"})
@@ -121,7 +146,7 @@ def main() -> int:
             results.append({"id": item["id"], "name": item["name"], "status": f"error: {exc}"})
             print(f"  ERROR converting {item['id']}: {exc}")
 
-    report_json = REPO_ROOT / "benchmarks" / "benchmark_results.json"
+    report_json = report_dir / "benchmark_results.json"
     report_json.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     # Render concise Markdown report (safe to commit — contains only metrics, zero third-party IFC binaries)
@@ -149,8 +174,8 @@ def main() -> int:
             f"{rt.get('express_schema_validation_errors', 0)} |"
         )
     lines.append("")
-    (REPO_ROOT / "benchmarks" / "BENCHMARK_REPORT.md").write_text("\n".join(lines), encoding="utf-8")
-    print(f"Wrote {REPO_ROOT / 'benchmarks' / 'BENCHMARK_REPORT.md'}")
+    (report_dir / "BENCHMARK_REPORT.md").write_text("\n".join(lines), encoding="utf-8")
+    print(f"Wrote {report_dir / 'BENCHMARK_REPORT.md'}")
     return 0
 
 

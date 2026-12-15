@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Phase 1 test suite: parser, dual JSON profiles, cross-comparison, coverage, determinism."""
+"""Test suite: parser, dual JSON profiles, cross-comparison, coverage, determinism."""
 
 from __future__ import annotations
 
@@ -48,7 +48,8 @@ def test_dual_json_conversion_and_parity(tmp_path: Path, schema: str) -> None:
     assert len(walls) == 1
     wall = walls[0]
     assert wall["storey"] == "Erdgeschoss"
-    assert wall["properties"]["Pset_WallCommon"]["Reference"] == {"value": "W-N-01", "source": "direct"}
+    ref_slot = wall["properties"]["Pset_WallCommon"]["Reference"]
+    assert (ref_slot["value"], ref_slot["source"]) == ("W-N-01", "direct")
     assert wall["properties"]["Pset_WallCommon"]["FireRating"] == {"value": "F90", "source": "type_inherited"}
     assert wall["quantities"]["Qto_WallBaseQuantities"]["Length"]["value"] == pytest.approx(5000.0)
     assert len(wall["materials"]) == 2

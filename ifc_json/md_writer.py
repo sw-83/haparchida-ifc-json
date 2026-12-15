@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from .disciplines import DISCIPLINES, DISCIPLINE_BY_ID, slugify
+from .disciplines import DISCIPLINES, DISCIPLINE_BY_ID
 from .slicer import group_elements_by_storey
 
 

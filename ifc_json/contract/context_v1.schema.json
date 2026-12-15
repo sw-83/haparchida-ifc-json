@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/sw-83/haparchida-aec-orchestrator/main/aec_orchestrator/contract/context_v1.schema.json",
+  "title": "haparchida.registry/1 (context view)",
+  "description": "The part of the orchestrator registry that converters may read with --context. Converters only add context_fills and cross_checks from it; they never overwrite their own observed values.",
+  "type": "object",
+  "required": ["schema", "producer", "entities", "open_questions"],
+  "properties": {
+    "schema": {"const": "haparchida.registry/1"},
+    "producer": {
+      "type": "object",
+      "required": ["tool", "version", "schema", "generated_at"],
+      "properties": {
+        "tool": {"type": "string"},
+        "version": {"type": "string"},
+        "schema": {"const": "haparchida.registry/1"},
+        "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"}
+      }
+    },
+    "entities": {"type": "array", "items": {"$ref": "#/$defs/entity"}},
+    "open_questions": {"type": "array", "items": {"$ref": "#/$defs/question"}}
+  },
+  "$defs": {
+    "entity": {
+      "type": "object",
+      "required": ["key", "type", "resolved", "links"],
+      "properties": {
+        "key": {"type": "string", "pattern": "^(container|revision|site|building|facility|storey|space|issue|validation_check|sha256):\\S+$"},
+        "type": {"enum": ["container", "revision", "site", "building", "facility", "storey", "space", "issue", "validation_check", "artifact"]},
+        "resolved": {"type": "object", "additionalProperties": {"$ref": "#/$defs/resolved_value"}},
+        "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "revisions": {"type": "array", "items": {"type": ["string", "object"]}}
+      }
+    },
+    "resolved_value": {
+      "type": "object",
+      "required": ["value", "state"],
+      "properties": {
+        "value": {},
+        "state": {"enum": ["agreed", "single_source", "conflict", "unresolved", "decided", "historical", "proposed_verified", "proposed_pending"]},
+        "confidence": {"enum": ["exact", "high", "medium", "low", null]},
+        "claims": {"type": "array", "items": {"type": "string"}},
+        "question_id": {"type": ["string", "null"]}
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": ["confidence"],
+      "properties": {
+        "rel": {"type": "string"},
+        "to": {"type": "string"},
+        "method": {"type": "string"},
+        "card_id": {"type": "string"},
+        "tool": {"type": "string"},
+        "filename": {"type": "string"},
+        "subject_ref": {"type": "string"},
+        "revision": {"type": ["string", "null"]},
+        "tier": {"type": "string"},
+        "confidence": {"enum": ["exact", "high", "medium", "low"]}
+      }
+    },
+    "question": {
+      "type": "object",
+      "required": ["kind", "key"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^Q-[0-9a-f]{8}$"},
+        "question_id": {"type": "string", "pattern": "^Q-[0-9a-f]{8}$"},
+        "kind": {
+          "enum": [
+            "conflict",
+            "registry_conflict",
+            "ambiguous_match",
+            "possible_match",
+            "pending_proposal",
+            "changed_content",
+            "ambiguous_level",
+            "storey_level",
+            "identical_files",
+            "status_history",
+            "cross_storey_room_match",
+            "ifc_duplicate_pset",
+            "georeferencing_mismatch",
+            "validation_failure"
+          ]
+        },
+        "entity": {"type": "string"},
+        "source": {"type": "string"},
+        "subject": {"type": "string"},
+        "key": {"type": ["string", "null"]},
+        "options": {"type": "array", "items": {"type": "object"}}
+      }
+    }
+  }
+}

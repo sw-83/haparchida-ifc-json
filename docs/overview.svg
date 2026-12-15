@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 952" width="1600" height="952" role="img" aria-labelledby="ttl dsc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1056" width="1600" height="1056" role="img" aria-labelledby="ttl dsc">
 <title id="ttl">haparchida-ifc-json at a glance</title>
-<desc id="dsc">An IFC model is parsed with IfcOpenShell, elements are classified by discipline, optional vendor-neutral parameters are applied, and storeys are sliced. Three JSON tracks (compact, light ifcJSON, strict ifcJSON) and a manifest are written and compared with each other. A Markdown atlas, RAG chunks and a graph follow. A bidirectional round-trip audit rebuilds an IFC file from the JSON alone and checks both native IFC preservation and neutral parameter sync. Every step can be switched off with a flag. Dashed blue shapes are optional; dotted shapes are planned.</desc>
+<desc id="dsc">An IFC model is parsed with IfcOpenShell, elements are classified by discipline, optional vendor-neutral parameters are applied, and storeys are sliced. Three JSON tracks (compact, light ifcJSON, strict ifcJSON) and a manifest are written and compared with each other. A Markdown atlas, RAG chunks and a graph follow. A bidirectional round-trip audit rebuilds an IFC file from the JSON alone and checks both native IFC preservation and neutral parameter sync. Every step can be switched off with a flag. In the haparchida series, cde-json links the model to its register container, and haparchida-aec-orchestrator reads the model's card. Dashed blue shapes are optional.</desc>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#495057"/></marker>
 <style>
 text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;fill:#1f2937}
@@ -20,20 +20,20 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;f
 .exp{fill:#fff4e6;stroke:#e8590c;stroke-width:2}
 .plan{fill:#f8f9fa;stroke:#868e96;stroke-width:1.8;stroke-dasharray:2 4}
 .rule{fill:#f8f9fa;stroke:#868e96;stroke-width:1.8}
+.reg{fill:#f3f0ff;stroke:#7048e8;stroke-width:1.8}
+.regt{font-size:14px;font-weight:700;fill:#5f3dc4}
 .out{fill:#ebfbee;stroke:#2b8a3e;stroke-width:1.8}
 .outopt{fill:#ebfbee;stroke:#2b8a3e;stroke-width:1.8;stroke-dasharray:7 5}
 .ar{stroke:#495057;stroke-width:2;fill:none}
 .aropt{stroke:#495057;stroke-width:1.8;stroke-dasharray:6 4;fill:none}
 </style></defs>
-<rect width="1600" height="952" fill="#ffffff"/>
+<rect width="1600" height="1056" fill="#ffffff"/>
 <text x="40" y="46" class="title">haparchida-ifc-json at a glance</text>
 <text x="40" y="74" class="sub">Converts IFC and optional vendor-neutral parameters into AI-readable JSON and Markdown, compares tracks and runs a bidirectional round-trip audit.</text>
-<rect x="975" y="30" width="24" height="15" rx="3" class="req"/>
-<text x="1007" y="43" class="x">default step (can be switched off)</text>
-<rect x="1248" y="30" width="24" height="15" rx="3" class="opt"/>
-<text x="1280" y="43" class="x">optional (--params)</text>
-<rect x="1455.8" y="30" width="24" height="15" rx="3" class="plan"/>
-<text x="1487.8" y="43" class="x">planned</text>
+<rect x="1376.6" y="30" width="24" height="15" rx="3" class="opt"/>
+<text x="1408.6" y="43" class="x">optional (--params)</text>
+<rect x="1094.1999999999998" y="30" width="24" height="15" rx="3" class="req"/>
+<text x="1126.1999999999998" y="43" class="x">default step (can be switched off)</text>
 <text x="40" y="118" class="h">INPUT</text>
 <text x="330" y="118" class="h">PIPELINE</text>
 <text x="330" y="134" class="x">runs in this order</text>
@@ -50,6 +50,7 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;f
 <text x="54" y="336" class="s">JSON, YAML or CSV (--params)</text>
 <text x="54" y="356" class="s">add or override BIM parameters</text>
 <text x="54" y="376" class="s">sync_to_ifc: true or JSON-only</text>
+<path d="M290,344 H308 V271 H328" class="aropt" marker-end="url(#ah)"/>
 <rect x="330" y="156" width="520" height="62" rx="10" class="req"/>
 <circle cx="354" cy="187" r="13" fill="#3b5bdb"/>
 <text x="354" y="192" class="badge" text-anchor="middle">1</text>
@@ -114,7 +115,6 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;f
 <text x="944" y="638" class="s2">verdict: PASS_SEMANTIC_LOSSLESS / PASS_BIDIRECTIONAL_LOSSLESS or NEEDS_CONVERTER_REVIEW</text>
 <path d="M850,607 H928" class="ar" marker-end="url(#ah)"/>
 <path d="M290,187 H328" class="ar" marker-end="url(#ah)"/>
-<path d="M290,344 H308 V271 H328" class="aropt" marker-end="url(#ah)"/>
 <rect x="40" y="716" width="490" height="176" rx="12" class="req"/>
 <text x="58" y="746" class="tb">Checks built in</text>
 <text x="58" y="778" class="s">• the manifest accounts for every STEP entity &amp; neutral vocab</text>
@@ -129,13 +129,18 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;f
 <text x="573" y="826" class="s">• strict ifcJSON keeps owner history (persons, organizations)</text>
 <text x="573" y="850" class="s">• property values are copied as they are, e.g. COBie contacts</text>
 <text x="573" y="874" class="s">• check the outputs before you share them</text>
-<rect x="1070" y="716" width="490" height="176" rx="12" class="plan"/>
+<rect x="1070" y="716" width="490" height="176" rx="12" class="req"/>
 <text x="1088" y="746" class="tb">In the haparchida series</text>
-<text x="1544" y="746" class="x" text-anchor="end">planned</text>
-<text x="1088" y="778" class="s">• works on its own today</text>
-<text x="1088" y="802" class="s">• planned: write a card file with storeys, elevations and</text>
-<text x="1102" y="826" class="s">rooms, and read a project registry back (--context), both</text>
-<text x="1102" y="850" class="s">through the haparchida-aec-orchestrator hub</text>
-<text x="1088" y="874" class="s">• the hub is not released yet</text>
-<text x="40" y="926" class="x">All options: ifc-json --help. IfcOpenShell (LGPL-3.0-or-later) is installed separately and used unmodified.</text>
+<text x="1544" y="746" class="x" text-anchor="end">native card</text>
+<text x="1088" y="778" class="s">• writes native &lt;slug&gt;.card.json (storeys, spaces, geo.*,</text>
+<text x="1102" y="802" class="s">facility.*, space.role) for haparchida-aec-orchestrator</text>
+<text x="1088" y="826" class="s">• builds bSDD URIs offline for 9 classification systems</text>
+<text x="1088" y="850" class="s">• reads registry.json back with --context</text>
+<text x="1088" y="874" class="s">• reconciled with vectorpdf-json rooms &amp; cde-json spine</text>
+<rect x="40" y="910" width="1520" height="86" rx="12" class="reg"/>
+<text x="58" y="936" class="regt">Standards and national practice it supports (no conformance claim; see docs/standards-and-testing.md)</text>
+<text x="1542" y="936" class="x" text-anchor="end">OpenBIM + bSDD + Georeferencing</text>
+<text x="58" y="958" class="s2">EU / ISO: ISO 16739 (IFC2x3 / IFC4 / IFC4.3) · buildingSMART ifcJSON-4 &amp; bSDD · ISO 23386 (--params) · W3C BOT · LoGeoRef20/50 · ISO 80000 SI units · ISO 19650-2</text>
+<text x="58" y="978" class="s2">National: DE (DIN 276, DIN 277, Fachplaner EN/DE, DHHN2016) · UK (Uniclass 2015) · CH (eBKP-H / SN 506 511) · NL (NL-SfB) · EU/Intl (CCI ISO 81346-12, OmniClass)</text>
+<text x="40" y="1030" class="x">All options: ifc-json --help. IfcOpenShell (LGPL-3.0-or-later) is installed separately and used unmodified.</text>
 </svg>

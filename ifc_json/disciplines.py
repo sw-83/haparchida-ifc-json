@@ -96,7 +96,6 @@ _MEP_PREFIXES = (
     "IfcOutlet",
     "IfcSwitchingDevice",
     "IfcSystem",
-    "IfcBuildingSystem",
 )
 
 _FURNITURE_PREFIXES = (
@@ -128,7 +127,17 @@ def classify_disciplines(el: dict[str, Any]) -> list[str]:
     cls = str(el.get("ifc_class") or "")
     matched: list[str] = []
 
-    if cls.startswith(_MEP_PREFIXES):
+    if cls.startswith("IfcBuildingSystem"):
+        ptype = str(el.get("predefined_type") or "").upper()
+        if ptype in {"FENESTRATION", "SHADING", "OUTERSHELL", "CURTAINWALL"}:
+            matched.append("architecture")
+        elif ptype in {"LOADBEARING", "FOUNDATION"}:
+            matched.append("structural")
+        elif ptype in {"TRANSPORT", "BUILDING"}:
+            matched.append("mep")
+        else:
+            matched.append("other")
+    if cls.startswith(_MEP_PREFIXES) and not cls.startswith("IfcBuildingSystem"):
         matched.append("mep")
     if cls.startswith(_FURNITURE_PREFIXES):
         matched.append("interior_furniture")
