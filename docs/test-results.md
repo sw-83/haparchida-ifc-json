@@ -4,6 +4,7 @@ This page records a test run of `haparchida-ifc-json` on three openly licensed b
 
 - **Date:** 2026-12-15 with the release code (earlier runs on 2026-12-11 and 2026-12-13)
 - **Version:** `haparchida-ifc-json` 0.3.0
+- **Repeated:** 2026-12-16 with the release code of 0.4.0; every run ended with the expected exit code. Three models now have the verdict `PASS_WITH_OMISSIONS`; see "Limits" below. The tables are from the run with 0.3.0.
 - **Environment:** macOS 27.2, Python 3.13.11, IfcOpenShell 0.9.0.post1. One run per model; the times are wall-clock times on one laptop and only show the order of magnitude.
 
 ## Datasets
@@ -32,13 +33,13 @@ Default options: `--profile all --geometry none`, comparison, storey slices, Mar
 
 | Model | Schema | IFC size | STEP entities | Compact objects | Compact JSON | Storeys | RAG chunks | Property match | Round-trip verdict | Schema errors | Time |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- | ---: | ---: |
-| Duplex architecture | IFC2X3 | 2.4 MB | 38,898 | 333 | 2.3 MB | 5 | 77 | 100 % | `PASS_SEMANTIC_LOSSLESS` | 0 | 4.0 s |
+| Duplex architecture | IFC2X3 | 2.4 MB | 38,898 | 333 | 2.3 MB | 5 | 77 | 100 % | `PASS_SEMANTIC_LOSSLESS` (0.4.0: `PASS_WITH_OMISSIONS`) | 0 | 4.0 s |
 | Duplex electrical | IFC2X3 | 1.6 MB | 30,554 | 126 | 1.4 MB | 4 | 40 | 100 % | `PASS_SEMANTIC_LOSSLESS` | 0 | 1.8 s |
 | Duplex MEP | IFC2X3 | 17.9 MB | 311,480 | 1,487 | 9.8 MB | 4 | 163 | 100 % | `PASS_SEMANTIC_LOSSLESS` | 0 | 14.6 s |
 | Duplex rooms and spaces | IFC2X3 | 8.8 MB | 155,212 | 585 | 5.0 MB | 4 | 103 | 100 % | `PASS_SEMANTIC_LOSSLESS` | 0 | 7.6 s |
 | Duplex plumbing | IFC2X3 | 31.6 MB | 566,909 | 1,548 | 9.0 MB | 4 | 88 | 100 % | `PASS_SEMANTIC_LOSSLESS` | 0 | 12.0 s |
-| Schependomlaan | IFC2X3 | 49.3 MB | 714,485 | 4,010 | 61.9 MB | 7 | 531 | 100 % | `PASS_SEMANTIC_LOSSLESS` | 0 | 57.2 s |
-| FZK-Haus | IFC4 | 2.5 MB | 44,249 | 146 | 1.5 MB | 3 | 46 | 100 % | `PASS_SEMANTIC_LOSSLESS` | 0 | 2.3 s |
+| Schependomlaan | IFC2X3 | 49.3 MB | 714,485 | 4,010 | 61.9 MB | 7 | 531 | 100 % | `PASS_SEMANTIC_LOSSLESS` (0.4.0: `PASS_WITH_OMISSIONS`) | 0 | 57.2 s |
+| FZK-Haus | IFC4 | 2.5 MB | 44,249 | 146 | 1.5 MB | 3 | 46 | 100 % | `PASS_SEMANTIC_LOSSLESS` (0.4.0: `PASS_WITH_OMISSIONS`) | 0 | 2.3 s |
 
 `coverage_conserved` was `true` for all seven models: every STEP entity is counted in one coverage bucket of `00_manifest.json`.
 
@@ -87,5 +88,6 @@ The rerun of 2026-12-13 of the round-trip audit on the electrical and plumbing m
 
 - One run on one machine (macOS). Windows and Linux were not tested in this run.
 - Times include the comparison and the round-trip audit; a run with `--no-compare --no-roundtrip-audit` is faster.
+- **Repeated with 0.4.0 on 2026-12-16** (the seven models, default options): apart from the version, the compact JSON, cards, chunks and graphs are the same as with 0.3.0. The audit now also looks for objects and relations that the rebuilt file lacks. Duplex architecture (82), FZK-Haus (16) and Schependomlaan (635) miss their wall connections (`IfcRelConnectsPathElements`), so their verdict is `PASS_WITH_OMISSIONS`. The other four stay `PASS_SEMANTIC_LOSSLESS`.
 - `PASS_SEMANTIC_LOSSLESS` means the semantic content round-trips; geometry is abstracted with `--geometry none` and is not part of that verdict.
 - Three buildings from three authoring tools are a small sample. Other exporters can produce structures that this run did not meet.

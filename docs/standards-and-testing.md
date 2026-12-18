@@ -30,7 +30,7 @@ This document describes how **`haparchida-ifc-json`** relates to European, inter
 
 | Area | Verification Method | Result |
 | :--- | :--- | :--- |
-| **Public IFC Benchmark Models** | Full pipeline + 11-dimension bidirectional round-trip audit on **FZK-Haus** (IFC4), **Duplex Apartment** (5 discipline models, IFC2x3), and **Schependomlaan** (IFC2x3, mm model units). | Verified (`7/7` models `PASS_SEMANTIC_LOSSLESS`, `0` comparison diffs) |
+| **Public IFC Benchmark Models** | Full pipeline + 11-dimension bidirectional round-trip audit on **FZK-Haus** (IFC4), **Duplex Apartment** (5 discipline models, IFC2x3), and **Schependomlaan** (IFC2x3, mm model units). | Verified (`7/7` models with `0` comparison diffs and `0` differing values; four are `PASS_SEMANTIC_LOSSLESS`, three `PASS_WITH_OMISSIONS` because wall connections are not kept) |
 | **Vendor-Neutral Parameters (`--params`)** | Round-trip verification of `sync_to_ifc: true` and JSON-only parameter isolation (`PASS_BIDIRECTIONAL_LOSSLESS`). | Covered by the automated tests |
 | **Duplicate Property Sets & Ports** | Revit-style duplicate same-name property sets kept apart (`<Name> #<GlobalId>`); `IfcDistributionPort` and `IfcRelConnectsPorts` round-trip (`970/970` ports on Duplex). | Verified |
 | **bSDD URI Mapping, Georeferencing & Native Cards** | Unit tests for 4 of the 9 classification systems (Uniclass 2015, DIN 276, NL-SfB, eBKP-H), `IfcProjectedCRS`/`IfcMapConversion`, native `<slug>.card.json`, and `--context` feedback loop. | Verified |

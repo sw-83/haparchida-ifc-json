@@ -26,12 +26,14 @@ import ifcopenshell.validate
 
 from . import __version__
 from .parser import (
+    _clean_json_value,
     _extract_direct_attributes,
     _extract_units,
     _format_unit_label,
     _index_material_properties,
     _unit_spec,
     duplicate_pset_key,
+    same_name_sets,
 )
 
 
@@ -923,6 +925,19 @@ def reconstruct_ifc_from_compact(
             RelatedObjects=rel_objs,
             RelatingGroup=ent_by_gid[ggid],
         )
+    referenced: dict[str, list[Any]] = defaultdict(list)
+    for rec in compact_doc.get("elements", []):
+        for sgid in (rec.get("relations") or {}).get("referenced_in_spatial") or []:
+            if sgid in ent_by_gid and rec.get("global_id") in ent_by_gid:
+                referenced[sgid].append(ent_by_gid[rec["global_id"]])
+    for sgid, rel_objs in sorted(referenced.items()):
+        model.create_entity(
+            "IfcRelReferencedInSpatialStructure",
+            GlobalId=ifcopenshell.guid.new(),
+            OwnerHistory=owner_history,
+            RelatedElements=rel_objs,
+            RelatingStructure=ent_by_gid[sgid],
+        )
 
     output_ifc_path.parent.mkdir(parents=True, exist_ok=True)
     model.write(str(output_ifc_path))
@@ -938,13 +953,17 @@ def _split_same_name_sets(ent: Any, psets: dict[str, dict[str, Any]]) -> None:
             pdef = rel.RelatingPropertyDefinition
             if pdef is not None and pdef.is_a("IfcPropertySetDefinition") and getattr(pdef, "Name", None):
                 by_name[str(pdef.Name)].append(pdef)
+    if ent.is_a("IfcTypeObject"):
+        for pdef in getattr(ent, "HasPropertySets", None) or []:
+            if getattr(pdef, "Name", None):
+                by_name[str(pdef.Name)].append(pdef)
     for name, group in by_name.items():
         if len(group) < 2:
             continue
         merged = psets.pop(name, {})
         copy_keys: set[str] = set()
         for pdef in group:
-            vals = {k: v for k, v in (ifc_element.get_property_definition(pdef) or {}).items()
+            vals = {k: _clean_json_value(v) for k, v in (ifc_element.get_property_definition(pdef) or {}).items()
                     if k != "id" and v is not None}
             copy_keys.update(vals)
             if vals:
@@ -952,6 +971,18 @@ def _split_same_name_sets(ent: Any, psets: dict[str, dict[str, Any]]) -> None:
         rest = {k: v for k, v in merged.items() if k not in copy_keys}
         if rest:
             psets[name] = rest
+
+    typ = ifc_element.get_type(ent) if ent.is_a("IfcObject") else None
+    for name, group in same_name_sets(list(getattr(typ, "HasPropertySets", None) or [])).items():
+        own = {k for pdef in by_name.get(name, []) for k in (ifc_element.get_property_definition(pdef) or {})}
+        rest = {k: v for k, v in psets.pop(name, {}).items() if k in own}
+        if rest:
+            psets[name] = rest
+        for pdef in group:
+            vals = {k: _clean_json_value(v) for k, v in (ifc_element.get_property_definition(pdef) or {}).items()
+                    if k != "id" and v is not None and k not in own}
+            if vals:
+                psets[duplicate_pset_key(name, getattr(pdef, "GlobalId", None), pdef.id())] = vals
 
 
 def _port_relations(model: ifcopenshell.file) -> tuple[set[tuple[str, str]], set[tuple[str, ...]]]:
@@ -1014,9 +1045,11 @@ def _property_signatures(ent: Any) -> dict[str, dict[str, tuple[Any, Any]]]:
         own = list(getattr(ent, "HasPropertySets", None) or [])
     else:
         typ = ifc_element.get_type(ent) if ent.is_a("IfcObject") else None
-        for pdef in getattr(typ, "HasPropertySets", None) or []:
-            if hasattr(pdef, "is_a") and getattr(pdef, "Name", None):
-                _add(str(pdef.Name), pdef)
+        type_sets = [p for p in getattr(typ, "HasPropertySets", None) or [] if hasattr(p, "is_a") and getattr(p, "Name", None)]
+        twice = same_name_sets(type_sets)
+        for pdef in type_sets:
+            name = str(pdef.Name)
+            _add(duplicate_pset_key(name, getattr(pdef, "GlobalId", None), pdef.id()) if name in twice else name, pdef)
         own = [
             rel.RelatingPropertyDefinition
             for rel in getattr(ent, "IsDefinedBy", None) or []
@@ -1112,7 +1145,8 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
             psets_raw = ifc_element.get_psets(ent, should_inherit=True) or {}
             psets: dict[str, dict[str, Any]] = {}
             for pname, pvals in psets_raw.items():
-                cleaned = {k: v for k, v in pvals.items() if k != "id" and v is not None}
+                # bounded, table and complex values hold IFC objects, which no report can be written with
+                cleaned = {k: _clean_json_value(v) for k, v in pvals.items() if k != "id" and v is not None}
                 if cleaned:
                     psets[pname] = cleaned
             _split_same_name_sets(ent, psets)
@@ -1204,6 +1238,53 @@ def _collect_ifc_semantic_snapshot(model: ifcopenshell.file) -> dict[str, Any]:
         "port_nest_pairs": port_nest_pairs,
         "port_link_pairs": port_link_pairs,
     }
+
+
+# Relations the audit compares one by one, or that only say how the file is organised
+_AUDITED_RELATIONS = (
+    "IfcRelDefinesByProperties", "IfcRelDefinesByType", "IfcRelDefinesByTemplate", "IfcRelDeclares", "IfcRelAssignsToGroup",
+    "IfcRelSpaceBoundary", "IfcRelAggregates", "IfcRelVoidsElement", "IfcRelFillsElement", "IfcRelConnectsPorts",
+    "IfcRelConnectsPortToElement", "IfcRelContainedInSpatialStructure", "IfcRelAssociatesMaterial", "IfcRelAssociatesClassification",
+)
+_RELATIONS_IN_COMPACT_JSON = {"IfcRelAssociatesDocument", "IfcRelReferencedInSpatialStructure"}
+_GEOREFERENCE = ("IfcProjectedCRS", "IfcMapConversion")  # kept in compact JSON; not in IFC2x
+
+
+def _objects_and_relations(model: ifcopenshell.file) -> Counter[tuple[str, ...]]:
+    """Every object, and every pair that an unaudited relation connects: what a file holds beyond the compared values."""
+
+    def _key(x: Any) -> str:
+        names = (getattr(x, a, None) for a in ("GlobalId", "Identification", "DocumentId", "ItemReference", "Name"))
+        return str(next((n for n in names if n), x.is_a()))
+
+    def _ends(rel: Any, prefix: str) -> list[Any]:
+        values = [v for k, v in rel.get_info(recursive=False).items() if k.startswith(prefix)]
+        flat = [x for v in values for x in (v if isinstance(v, (list, tuple)) else [v])]
+        return [x for x in flat if hasattr(x, "is_a")]
+
+    out: Counter[tuple[str, ...]] = Counter((o.is_a(), str(o.GlobalId)) for o in model.by_type("IfcObjectDefinition"))
+    if not model.schema.upper().startswith("IFC2"):
+        for cls in _GEOREFERENCE:
+            out[cls, ""] += len(model.by_type(cls))
+    for rel in model.by_type("IfcRelationship"):
+        if any(rel.is_a(cls) for cls in _AUDITED_RELATIONS):
+            continue
+        for a in _ends(rel, "Relating"):
+            for b in _ends(rel, "Related"):
+                if not (rel.is_a("IfcRelNests") and b.is_a("IfcPort")):
+                    out[rel.is_a(), _key(a), _key(b)] += 1
+    return out
+
+
+def _not_rebuilt(original: ifcopenshell.file, rebuilt: ifcopenshell.file, compact_doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the rebuilt file does not hold, by IFC class, and whether compact JSON still has it. Geometry is left out on purpose."""
+    missing = _objects_and_relations(original) - _objects_and_relations(rebuilt)
+    in_json = {str(el.get("global_id")) for el in compact_doc.get("elements", [])}
+    rows: dict[tuple[str, bool], int] = defaultdict(int)
+    for key, count in missing.items():
+        kept = key[0] in _GEOREFERENCE or (key[1] in in_json if len(key) == 2 else key[0] in _RELATIONS_IN_COMPACT_JSON)
+        rows[key[0], kept] += count
+    return [{"ifc_class": cls, "count": n, "in_compact_json": kept} for (cls, kept), n in sorted(rows.items())]
 
 
 def _vals_match(a: Any, b: Any) -> bool:
@@ -1842,7 +1923,10 @@ def run_reverse_roundtrip_audit(
     stage_counts = Counter(e["stage_to_review"] for e in errors)
 
     has_neutral = (neutral_sync_checked + neutral_json_only_checked) > 0
-    if len(errors) == 0:
+    not_rebuilt = _not_rebuilt(orig_model, recon_model, compact_doc)
+    if len(errors) == 0 and not_rebuilt:
+        verdict = "PASS_WITH_OMISSIONS"
+    elif len(errors) == 0:
         verdict = "PASS_BIDIRECTIONAL_LOSSLESS" if has_neutral else "PASS_SEMANTIC_LOSSLESS"
     else:
         verdict = "NEEDS_CONVERTER_REVIEW"
@@ -1905,11 +1989,13 @@ def run_reverse_roundtrip_audit(
             "neutral_json_only_checked": neutral_json_only_checked,
             "neutral_json_only_clean": neutral_json_only_clean,
             "total_errors_recorded": len(errors),
+            "not_rebuilt_total": sum(x["count"] for x in not_rebuilt),
             "direction_counts": dict(sorted(dir_counts.items())),
             "severity_counts": dict(sorted(sev_counts.items())),
             "category_counts": dict(sorted(cat_counts.items())),
             "stages_requiring_review": dict(sorted(stage_counts.items())),
         },
+        "not_rebuilt": not_rebuilt,
         "reconstruction_notes": recon_notes,
         "errors": errors[:500],
     }
@@ -2005,5 +2091,16 @@ def _render_roundtrip_markdown(report: dict[str, Any]) -> str:
                 f"`{e['ifc_class']}` (`{e.get('global_id') or '—'}`) | `{e['field_path']}` | "
                 f"`{e.get('original_value')}` | `{e.get('reconstructed_value')}` |"
             )
+    if report["not_rebuilt"]:
+        lines.extend([
+            "",
+            "## Not in the Rebuilt IFC File",
+            "",
+            "The compared values match, but the original file also holds these objects and relations (geometry is left out on purpose and not listed):",
+            "",
+            "| IFC Class | Count | In Compact JSON |",
+            "| :--- | ---: | :--- |",
+            *(f"| `{x['ifc_class']}` | {x['count']:,} | {'yes' if x['in_compact_json'] else 'no'} |" for x in report["not_rebuilt"]),
+        ])
     lines.append("")
     return "\n".join(lines)

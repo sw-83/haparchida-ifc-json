@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import ifcopenshell
@@ -71,7 +72,7 @@ def _build_mm_ifc4_with_crs_and_zones(path: Path) -> Path:
     return path
 
 
-def test_si_values_georeferencing_spatial_zone_referenced_and_roundtrip_lossless(tmp_path: Path) -> None:
+def test_si_values_georeferencing_spatial_zone_referenced_and_roundtrip(tmp_path: Path) -> None:
     ifc_path = _build_mm_ifc4_with_crs_and_zones(tmp_path / "eu_model.ifc")
     model = ifcopenshell.open(str(ifc_path))
     manifest, compact = parse_ifc_to_compact(ifc_path, model, ConversionConfig(geometry="none"))
@@ -103,10 +104,12 @@ def test_si_values_georeferencing_spatial_zone_referenced_and_roundtrip_lossless
     assert clear_h["si_unit"] == "m"
     assert wall_rec["relations"]["referenced_in_spatial"]
 
-    # Full conversion + lossless round-trip still passes!
+    # Every compared value matches; only the georeference is not rebuilt, and the audit says so
     out_dir = tmp_path / "out"
     res = convert_ifc(ifc_path, out_dir, ConversionConfig(geometry="none"))
-    assert res.roundtrip_summary["verdict"] == "PASS_SEMANTIC_LOSSLESS"
+    report = json.loads(Path(res.files_written["roundtrip_audit_json"]).read_text(encoding="utf-8"))
+    assert report["verdict"] == "PASS_WITH_OMISSIONS"
+    assert [(x["ifc_class"], x["in_compact_json"]) for x in report["not_rebuilt"]] == [("IfcMapConversion", True), ("IfcProjectedCRS", True)]
 
 
 def test_building_system_classified_by_predefined_type() -> None:

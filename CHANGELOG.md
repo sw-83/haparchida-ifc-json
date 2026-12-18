@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-18)
+
+Fixes for wrong room values in the card and the orchestrator's registry, for a crash, and for parameter files that reached the wrong elements.
+
+### Changes that can affect you
+- A row of a `--params` CSV file that names no element stops the run with a message. Write `*` in a match column when you mean every element. Before, such a row changed every element, also when only the column name was misspelt or the file came from Excel (see below).
+- New verdict `PASS_WITH_OMISSIONS` in the round-trip audit: all compared values match, but the rebuilt IFC file lacks objects or relations of the original. The report lists them by class under `not_rebuilt`, also a georeference (`IfcMapConversion`, `IfcProjectedCRS`), which stays in the compact JSON only. Before, the verdict was `PASS_SEMANTIC_LOSSLESS`. In the benchmark models this concerns the wall connections (`IfcRelConnectsPathElements`) of FZK-Haus, Schependomlaan and Duplex architecture.
+- `--geometry bbox` gives the boxes in the coordinates of the building, like `--geometry placement`. Before, each box was in the coordinates of its own element, so two boxes could not be compared.
+
+### Fixed
+- `--params` CSV files with a byte order mark, semicolons or tabs, as Excel writes them, are read. Before, the first column could get lost, and with it the match.
+- `--params`: `data_type` `string` keeps the text as it is ("007", "12E3"). Without a data type, "007", "+5", "1_000" and "inf" also stay text; a decimal comma ("1,5") stays text as before. A second override of the same property no longer reports the first one as the original IFC value.
+- Property sets of a type that share a name are kept apart (`<Name> #<GlobalId>`), on the type and on its elements. Before, only the last one was kept.
+- Files in the output folder that the run did not write, for example from an earlier run, are named on the command line and in the manifest (`audit.old_output_files`).
+- The round trip also rebuilds references to further storeys (`IfcRelReferencedInSpatialStructure`).
+- The default run no longer stops with an error when a model has bounded or table values (`IfcPropertyBoundedValue`, `IfcPropertyTableValue`). The round-trip audit reports them as `NEEDS_CONVERTER_REVIEW`, because the rebuilt IFC file does not keep this kind of value yet.
+- A quantity or property with a unit of its own (for example square feet in a metric model) is converted with that unit: `si_value` is now written for it, and `space.area_m2` in the card is right. A unit that cannot be converted gives no area.
+- `space.role` in the card reads the object type of the room ("HVAC plenum" is an `mep_space`). Property sets of the IFC standard such as `Pset_SpaceThermalRequirements` no longer turn an ordinary room into an `mep_space`.
+
+### Changed
+- New shared contract kit (`c78d70ba213d`): levels such as "Haus 2 OG 3", numbers such as `1'234.50` and dates with a time zone are read correctly, two numbers next to each other are no longer joined, and e-mail addresses with umlauts count as private. The card format is the same.
+
 ## 0.3.0 (2026-12-15)
 
 ### Changes that can affect you

@@ -17,7 +17,7 @@ from ifc_json.contract import card_check
 
 _FILLABLE_STATES = {"agreed", "decided", "single_source", "proposed_verified"}
 _FILLABLE_CONF = {"exact", "high", "medium"}
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_EMAIL_RE = card_check.EMAIL_RE
 
 
 def _valid_context_str(key: str, val: Any) -> bool:

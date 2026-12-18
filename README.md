@@ -4,7 +4,7 @@ Turns IFC building models (IFC2x3, IFC4) into AI-readable JSON and Markdown: com
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24953387.svg)](https://doi.org/10.5281/zenodo.24953387)
 
-> **Status: version 0.3.0 (early release).** Developed with AI assistance. It has 52 automated tests on synthetic IFC2x3 and IFC4 models (including SI-normalized quantities/properties, georeferencing, `IfcSpatialZone`, vendor-neutral parameter injection and bidirectional round-trip auditing), and three public IFC models (FZK-Haus, Duplex Apartment, Schependomlaan — 7 models total) convert and rebuild with 0 EXPRESS schema errors, 0 track comparison diffs and lossless round-trip verdicts, all with Python 3.13 on macOS. Windows and Linux have not been tested yet. Licensed under **Apache-2.0** (see [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)).
+> **Status: version 0.4.0 (early release).** Developed with AI assistance. It has 76 automated tests on synthetic IFC2x3 and IFC4 models (including SI-normalized quantities/properties, georeferencing, `IfcSpatialZone`, vendor-neutral parameter injection and bidirectional round-trip auditing), and three public IFC models (FZK-Haus, Duplex Apartment, Schependomlaan — 7 models total) convert and rebuild with 0 EXPRESS schema errors, 0 track comparison diffs and 0 differing values in the round trip (4 of the 7 lossless; in 3 the rebuilt file lacks wall connections, which the audit lists), all with Python 3.13 on macOS. Windows and Linux have not been tested yet. Licensed under **Apache-2.0** (see [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)).
 
 ---
 

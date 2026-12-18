@@ -626,7 +626,7 @@ def _extract_direct_attributes(entity: Any) -> dict[str, Any]:
 
 
 def _index_direct_property_definitions(model: ifcopenshell.file) -> dict[int, list[Any]]:
-    """Property sets and quantity sets attached to each object through IfcRelDefinesByProperties."""
+    """Property sets and quantity sets attached to each object (IfcRelDefinesByProperties) or held by each type."""
     out: dict[int, list[Any]] = defaultdict(list)
     for rel in model.by_type("IfcRelDefinesByProperties"):
         pdef = getattr(rel, "RelatingPropertyDefinition", None)
@@ -634,7 +634,18 @@ def _index_direct_property_definitions(model: ifcopenshell.file) -> dict[int, li
             continue
         for obj in getattr(rel, "RelatedObjects", None) or []:
             out[obj.id()].append(pdef)
+    for typ in model.by_type("IfcTypeObject"):
+        out[typ.id()].extend(p for p in getattr(typ, "HasPropertySets", None) or [] if p.is_a("IfcPropertySetDefinition"))
     return out
+
+
+def same_name_sets(pdefs: list[Any]) -> dict[str, list[Any]]:
+    """Property sets that share their name with another one in the list, in file order."""
+    by_name: dict[str, list[Any]] = defaultdict(list)
+    for pdef in pdefs:
+        if getattr(pdef, "Name", None):
+            by_name[str(pdef.Name)].append(pdef)
+    return {name: sorted(group, key=lambda p: p.id()) for name, group in sorted(by_name.items()) if len(group) > 1}
 
 
 def duplicate_pset_key(name: str, global_id: str | None, step_id: int) -> str:
@@ -654,24 +665,84 @@ def _owner_info(pdef: Any) -> dict[str, Any]:
     }
 
 
+_SI_PREFIX = {"EXA": 1e18, "PETA": 1e15, "TERA": 1e12, "GIGA": 1e9, "MEGA": 1e6, "KILO": 1e3, "HECTO": 1e2, "DECA": 1e1, "DECI": 1e-1,
+              "CENTI": 1e-2, "MILLI": 1e-3, "MICRO": 1e-6, "NANO": 1e-9, "PICO": 1e-12, "FEMTO": 1e-15, "ATTO": 1e-18}
+_SI_POWER = {"METRE": ("LENGTHUNIT", 1), "SQUARE_METRE": ("AREAUNIT", 2), "CUBIC_METRE": ("VOLUMEUNIT", 3)}
+
+
+def _own_unit_scale(spec: Any, unit_type: str) -> float | None:
+    """Factor to m, m2 or m3 of a unit written on one value (see `_unit_spec`), or None when it cannot be converted."""
+    if not isinstance(spec, dict) or spec.get("unit_type") != unit_type:
+        return None
+    if spec.get("ifc_class") == "IfcSIUnit":
+        kind, power = _SI_POWER.get(str(spec.get("name")), ("", 0))
+        factor = _SI_PREFIX.get(str(spec["prefix"])) if spec.get("prefix") else 1.0
+        return factor ** power if kind == unit_type and factor else None
+    scale = spec.get("scale_to_si")
+    return float(scale) if isinstance(scale, (int, float)) and scale > 0 and not spec.get("conversion_offset") else None
+
+
 def _attach_si(slot: dict[str, Any], units: dict[str, Any] | None) -> None:
-    """Add `si_value` and `si_unit` next to raw `value` for typed quantities and length/area/volume properties."""
-    if not units or slot.get("unit"):
-        return  # per-property explicit unit override kept raw unless converted explicitly
+    """Add `si_value` and `si_unit` next to raw `value` for typed quantities and length/area/volume properties.
+
+    A unit written on the value itself counts before the unit of the project.
+    """
+    if not units:
+        return
     val = slot.get("value")
     if not isinstance(val, (int, float)) or isinstance(val, bool):
         return
     qtype = slot.get("ifc_quantity_type")
     mtype = slot.get("ifc_measure_type")
     if qtype == "IfcQuantityLength" or mtype in _LENGTH_MEASURES:
-        slot["si_value"] = round(float(val) * float(units.get("length_to_meter_scale", 1.0)), 6)
-        slot["si_unit"] = "m"
+        unit_type, project_key, si_unit = "LENGTHUNIT", "length_to_meter_scale", "m"
     elif qtype == "IfcQuantityArea" or mtype in _AREA_MEASURES:
-        slot["si_value"] = round(float(val) * float(units.get("area_to_m2_scale", 1.0)), 6)
-        slot["si_unit"] = "m2"
+        unit_type, project_key, si_unit = "AREAUNIT", "area_to_m2_scale", "m2"
     elif qtype == "IfcQuantityVolume" or mtype in _VOLUME_MEASURES:
-        slot["si_value"] = round(float(val) * float(units.get("volume_to_m3_scale", 1.0)), 6)
-        slot["si_unit"] = "m3"
+        unit_type, project_key, si_unit = "VOLUMEUNIT", "volume_to_m3_scale", "m3"
+    else:
+        return
+    scale = _own_unit_scale(slot.get("ifc_unit"), unit_type) if slot.get("unit") else float(units.get(project_key, 1.0))
+    if scale is not None:
+        slot["si_value"] = round(float(val) * scale, 6)
+        slot["si_unit"] = si_unit
+
+
+def _set_entry(pdef: Any, source: str, value_meta_by_id: dict[tuple[int, str], dict[str, Any]] | None, units: dict[str, Any] | None) -> dict[str, Any]:
+    """Slots of one property or quantity set, read from that set alone."""
+    entry: dict[str, Any] = {}
+    for k, v in sorted((ifc_element.get_property_definition(pdef) or {}).items()):
+        if k == "id":
+            continue
+        slot: dict[str, Any] = {"value": _clean_json_value(v), "source": source}
+        if value_meta_by_id and (pdef.id(), k) in value_meta_by_id:
+            slot.update(value_meta_by_id[(pdef.id(), k)])
+        _attach_si(slot, units)
+        entry[k] = slot
+    return entry
+
+
+def _split_inherited_property_sets(
+    type_pdefs: list[Any],
+    psets: dict[str, Any],
+    qtos: dict[str, Any],
+    value_meta_by_id: dict[tuple[int, str], dict[str, Any]] | None = None,
+    units: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Same rule for what an object inherits: sets of its type that share a name are kept apart. Returns key -> name."""
+    names: dict[str, str] = {}
+    for name, group in same_name_sets(type_pdefs).items():
+        target = qtos if all(p.is_a("IfcElementQuantity") for p in group) else psets
+        own = {k: v for k, v in (target.pop(name, None) or {}).items() if v.get("source") != "type_inherited"}
+        if own:
+            target[name] = own
+        for pdef in group:
+            entry = {k: v for k, v in _set_entry(pdef, "type_inherited", value_meta_by_id, units).items() if k not in own}
+            if entry:
+                key = duplicate_pset_key(name, getattr(pdef, "GlobalId", None), pdef.id())
+                target[key] = entry
+                names[key] = name
+    return names
 
 
 def _split_duplicate_property_sets(
@@ -688,30 +759,15 @@ def _split_duplicate_property_sets(
     keyed `<Name> #<GlobalId>`, and the object gets a `duplicate_property_sets` note that a person
     can use to decide whether the copies may be merged (other versions, other authoring dates).
     """
-    by_name: dict[str, list[Any]] = defaultdict(list)
-    for pdef in pdefs:
-        name = getattr(pdef, "Name", None)
-        if name:
-            by_name[str(name)].append(pdef)
     notes: list[dict[str, Any]] = []
-    for name in sorted(n for n, group in by_name.items() if len(group) > 1):
-        group = sorted(by_name[name], key=lambda p: p.id())
+    for name, group in same_name_sets(pdefs).items():
         target = qtos if all(p.is_a("IfcElementQuantity") for p in group) else psets
         inherited = {k: v for k, v in (target.pop(name, None) or {}).items()
                      if isinstance(v, dict) and v.get("source") == "type_inherited"}
         keys, values_by_copy = [], []
         for pdef in group:
             key = duplicate_pset_key(name, getattr(pdef, "GlobalId", None), pdef.id())
-            props = ifc_element.get_property_definition(pdef) or {}
-            entry: dict[str, Any] = {}
-            for k, v in sorted(props.items()):
-                if k == "id":
-                    continue
-                slot: dict[str, Any] = {"value": _clean_json_value(v), "source": "direct"}
-                if value_meta_by_id and (pdef.id(), k) in value_meta_by_id:
-                    slot.update(value_meta_by_id[(pdef.id(), k)])
-                _attach_si(slot, units)
-                entry[k] = slot
+            entry = _set_entry(pdef, "direct", value_meta_by_id, units)
             target[key] = entry
             keys.append(key)
             values_by_copy.append({k: v["value"] for k, v in entry.items()})
@@ -982,6 +1038,13 @@ def _resolve_spatial_path(entity: Any, rels: dict[str, Any]) -> dict[str, str | 
     }
 
 
+def _geometry_settings(ifc_geom: Any) -> Any:
+    """Coordinates of the building (metres), not of the single element, so boxes can be compared with each other."""
+    settings = ifc_geom.settings()
+    settings.set("use-world-coords", True)
+    return settings
+
+
 def _extract_geometry_proxy(
     entity: Any,
     mode: str,
@@ -1006,7 +1069,7 @@ def _extract_geometry_proxy(
         try:
             import ifcopenshell.geom as ifc_geom  # lazy import only when opt-in bbox requested
 
-            settings = geom_settings or ifc_geom.settings()
+            settings = geom_settings or _geometry_settings(ifc_geom)
             shape = ifc_geom.create_shape(settings, entity)
             verts = shape.geometry.verts
             if not verts or len(verts) < 3:
@@ -1137,7 +1200,7 @@ def parse_ifc_to_compact(
         try:
             import ifcopenshell.geom as ifc_geom
 
-            geom_settings = ifc_geom.settings()
+            geom_settings = _geometry_settings(ifc_geom)
         except Exception:
             geom_settings = None
 
@@ -1175,7 +1238,10 @@ def parse_ifc_to_compact(
                 duplicate_pset_disjoint[dup["name"]] += 1
             warnings.append({"code": "duplicate_pset_name", "global_id": gid, "step_id": ent.id(),
                              "ifc_class": cls, "name": dup["name"], "keys": dup["keys"]})
+        type_obj = ifc_element.get_type(ent) if ent.is_a("IfcObject") else None
         base_name = {key: dup["name"] for dup in duplicate_sets for key in dup["keys"]}
+        if type_obj is not None:
+            base_name.update(_split_inherited_property_sets(direct_psets_by_el.get(type_obj.id(), []), psets, qtos, pset_meta_by_id, units))
         for pn, pv in psets.items():
             pset_catalog[base_name.get(pn, pn)].update(pv.keys())
         for qn, qv in qtos.items():
@@ -1207,7 +1273,6 @@ def parse_ifc_to_compact(
                 }
             )
 
-        type_obj = ifc_element.get_type(ent) if ent.is_a("IfcObject") else None
         type_ref = (
             {
                 "ifc_class": type_obj.is_a(),

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from glob import escape as glob_escape
 import json
 import time
 from pathlib import Path
@@ -23,10 +24,21 @@ from .roundtrip import run_reverse_roundtrip_audit
 from .slicer import annotate_disciplines, write_storey_json_slices
 
 
+_OUTPUT_KINDS = ("compact.json", "ifcjson.light.json", "ifcjson.strict.json", "comparison_diff.json", "comparison_diff.md", "chunks.jsonl",
+                 "roundtrip_audit.json", "roundtrip_audit.md", "roundtrip_errors.jsonl", "reconstructed.ifc")
+_OUTPUT_FOLDERS = ("storeys", "storeys_json", "disciplines", "schedules", "_graph")
+
+
 def _write_json(path: Path, payload: dict) -> int:
     text = json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=False) + "\n"
     path.write_text(text, encoding="utf-8")
     return len(text.encode("utf-8"))
+
+
+def _output_files(out: Path, slug: str) -> dict[str, int]:
+    """Files in the output folder that this converter writes, with the time they were written."""
+    patterns = [f"{glob_escape(slug)}.{kind}" for kind in _OUTPUT_KINDS] + [f"{folder}/*" for folder in _OUTPUT_FOLDERS] + ["00_Model_Overview.md"]
+    return {f.relative_to(out).as_posix(): f.stat().st_mtime_ns for pattern in patterns for f in out.glob(pattern) if f.is_file()}
 
 
 def convert_ifc(
@@ -42,6 +54,7 @@ def convert_ifc(
     out.mkdir(parents=True, exist_ok=True)
     slug = src.stem
 
+    before = _output_files(out, slug)
     model = ifcopenshell.open(str(src))
     manifest, compact_doc = parse_ifc_to_compact(src, model, cfg)
     discipline_counts = annotate_disciplines(compact_doc)
@@ -170,8 +183,14 @@ def convert_ifc(
                 {"code": "context_warning", "message": w} for w in context_info["warnings"]
             )
 
+    # Files that an earlier run left here and this run did not write again: they describe an older state of the model
+    now = _output_files(out, slug)
+    old_files = sorted(name for name, written in before.items() if now.get(name) == written)
+    if old_files:
+        manifest["audit"]["old_output_files"] = old_files
+
     # Re-write manifest with final RAG, Graph, Round-Trip & Context counts
-    if cfg.rag_chunks or cfg.graph or cfg.roundtrip_audit or cfg.context_file is not None:
+    if old_files or cfg.rag_chunks or cfg.graph or cfg.roundtrip_audit or cfg.context_file is not None:
         _write_json(manifest_path, manifest)
 
     # Native haparchida.card/1 output

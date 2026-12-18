@@ -109,10 +109,11 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;f
 <text x="378" y="602" class="t">Bidirectional round-trip audit</text>
 <text x="378" y="623" class="s2">rebuild IFC from JSON; check native IFC (10 dims) + neutral sync &amp; isolation</text>
 <text x="836" y="602" class="flag" text-anchor="end">off: --no-roundtrip-audit</text>
-<rect x="930" y="576" width="630" height="76" rx="10" class="out"/>
+<rect x="930" y="576" width="630" height="94" rx="10" class="out"/>
 <text x="944" y="600" class="t">Bidirectional round-trip audit</text>
 <text x="944" y="620" class="s2">&lt;slug&gt;.reconstructed.ifc, &lt;slug&gt;.roundtrip_audit.json/.md, &lt;slug&gt;.roundtrip_errors.jsonl</text>
-<text x="944" y="638" class="s2">verdict: PASS_SEMANTIC_LOSSLESS / PASS_BIDIRECTIONAL_LOSSLESS or NEEDS_CONVERTER_REVIEW</text>
+<text x="944" y="638" class="s2">verdict: PASS_SEMANTIC_LOSSLESS / PASS_BIDIRECTIONAL_LOSSLESS,</text>
+<text x="944" y="656" class="s2">PASS_WITH_OMISSIONS or NEEDS_CONVERTER_REVIEW</text>
 <path d="M850,607 H928" class="ar" marker-end="url(#ah)"/>
 <path d="M290,187 H328" class="ar" marker-end="url(#ah)"/>
 <rect x="40" y="716" width="490" height="176" rx="12" class="req"/>

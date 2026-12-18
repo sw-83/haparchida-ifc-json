@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import __version__
 from .models import ConversionConfig
+from .neutral_params import load_neutral_param_rules
 from .pipeline import convert_ifc
 
 
@@ -85,6 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.params is not None and not args.params.is_file():
         print(f"Error: neutral parameter file not found: {args.params}", file=sys.stderr)
         return 2
+    if args.params is not None:
+        try:
+            load_neutral_param_rules(args.params)
+        except Exception as exc:  # whatever is wrong in the file, the user needs the reason, not a Python traceback
+            print(f"Error: neutral parameter file: {exc}", file=sys.stderr)
+            return 2
 
     if args.context is not None and not args.context.is_file():
         print(f"Error: context registry file not found: {args.context}", file=sys.stderr)
@@ -108,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     res = convert_ifc(args.input, args.output, cfg)
 
+    old_files = res.audit_summary.get("old_output_files") or []
+    if old_files:
+        print(f"Note: {len(old_files)} file(s) in the output folder are not from this run and may no longer match: {', '.join(old_files[:5])}"
+              f"{' ...' if len(old_files) > 5 else ''}. Check them, or use a new folder for each model.", file=sys.stderr)
     if args.json:
         print(
             json.dumps(

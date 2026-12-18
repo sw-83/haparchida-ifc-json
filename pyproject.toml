@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "haparchida-ifc-json"
-version = "0.3.0"
+version = "0.4.0"
 description = "Local-first deterministic converter turning IFC (OpenBIM) files into AI-readable compact JSON, strict ifcJSON, vendor-neutral parameters, bidirectional reverse audit, and Markdown."
 readme = "README.md"
 license = "Apache-2.0"

@@ -16,7 +16,7 @@ from ifc_json.contract import card_check
 
 SCHEMA = "ifc.manifest/1"
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_EMAIL_RE = card_check.EMAIL_RE
 _METHOD_SAFE = re.compile(r"[^A-Za-z0-9_.:()*+/ -]")
 ROOM_NUMBER_RE = re.compile(r"[A-Za-z0-9]{1,6}(?:[.\-/][A-Za-z0-9]{1,6})*")
 AREA_KEYS = (
@@ -159,12 +159,15 @@ def _basis(name: str) -> str | None:
 def _space_role(element: dict[str, Any], attrs: dict[str, Any], model_discipline: str | None) -> str:
     if model_discipline in _MEP_DISCIPLINES:
         return "mep_space"
-    obj_type = _text(attrs.get("ObjectType") or attrs.get("PredefinedType")).lower()
+    # compact JSON has both as fields of the element; the spatial tree of the manifest has them in `attributes`
+    obj_type = " ".join(_text(v) for v in (element.get("object_type") or attrs.get("ObjectType"),
+                                           element.get("predefined_type") or attrs.get("PredefinedType"))).lower()
     if any(tok in obj_type for tok in ("mep", "hvac", "plenum", "mechanical", "electrical", "analytical")):
         return "mep_space"
     for pset_name in element.get("properties") or {}:
+        # sets of the IFC standard such as Pset_SpaceThermalRequirements also belong to ordinary rooms
         low = str(pset_name).lower()
-        if any(tok in low for tok in _MEP_PSET_TOKENS):
+        if not str(pset_name).startswith("Pset_") and any(tok in low for tok in _MEP_PSET_TOKENS):
             return "mep_space"
     return "architectural_room"
 
@@ -177,8 +180,8 @@ def _area(element: dict[str, Any], area_scale: float | None) -> tuple[float | No
             return None
         if is_si:
             return number
-        if area_scale is None:
-            return None
+        if area_scale is None or (isinstance(raw_slot, dict) and raw_slot.get("unit")):
+            return None  # the value has a unit of its own that could not be converted
         return number * area_scale
 
     quantities = element.get("quantities") or {}
@@ -433,7 +436,7 @@ def build_ifc_card(
                 claims.append(_claim("building.id", building, building, method="ifc:spatial_tree.building",
                                      evidence=_pointer(*where), confidence="exact"))
             role = _space_role(element, attrs, model_discipline)
-            claims.append(_claim("space.role", role, attrs.get("ObjectType") or model_discipline or role,
+            claims.append(_claim("space.role", role, element.get("object_type") or attrs.get("ObjectType") or model_discipline or role,
                                  method="ifc:space.role", evidence=_pointer(*where), confidence="medium", origin="derived"))
             name = _text(node.get("name"))
             long_name = _text(attrs.get("LongName") or node.get("long_name"))

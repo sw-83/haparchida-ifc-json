@@ -31,11 +31,11 @@ _UTC_Z_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _NAIVE_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+EMAIL_RE = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}")  # also names and domains with umlauts
 # Absolute or personal paths anywhere inside a string ("Page 2: see <home folder>/plan.pdf").
 # Plain relative paths ("sheets/plan.pdf", "../x") do not match; http(s) URLs are removed first.
 _ABS_PATH_RE = re.compile(
-    r"(?<![\w.~/\\-])/(?:Users|home|root|var|tmp|private|Volumes|mnt|opt|etc)/"  # POSIX home, volume, system
+    r"(?<![\w.~/\\-])/(?:Users|home|root|var|tmp|private|Volumes|mnt|media|run/media|opt|etc)/"  # POSIX home, volume, system
     r"|(?<![A-Za-z0-9])[A-Za-z]:[\\/]"  # Windows drive: C:\ or C:/
     r"|\\\\[^\\\s]+\\"  # UNC share: \\server\
     r"|(?<![A-Za-z0-9])(?i:file:/)"  # file URL
@@ -269,11 +269,12 @@ def normalize_timestamp(raw: Any) -> tuple[str | None, dict]:
 
 
 def parse_date(raw: Any) -> str | None:
-    """ISO date from 2026-11-18, 18.11.2026 or an unambiguous 18/11/2026. None otherwise."""
+    """ISO date from 2026-11-18, 18.11.2026 or an unambiguous 18/11/2026, also with a time after it. None otherwise.
+    The day is the one that is written; a time zone does not move it."""
     if raw is None:
         return None
     text = str(raw).strip()
-    m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", text)
+    m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})(?:\b|(?=T\d))", text)
     if m:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
     else:
@@ -304,17 +305,24 @@ def round_si(value: float, places: int = 4) -> float:
     return 0.0 if out == 0 else out
 
 
+_SPACE = r"[^\S\r\n\t\f\v]"  # a space, also no-break, thin and narrow; a line break or a tab separates two values
+# 1 234,5 / 1'234.50 first, then everything without spaces
+_NUMBER_RE = re.compile(
+    rf"[-+]?{_SPACE}*(?:[1-9]\d{{0,2}}(?:(?:{_SPACE}|['\u2019])\d{{3}})+(?!\d)(?:[.,]\d+)?|\d[\d.,]*)"
+)
+
+
 def parse_number(raw: Any) -> float | None:
-    """Parse 21.20, 21,20, 1.234,56, 1,234.56 or '1 234,5'. A single comma is a decimal comma."""
+    """Parse 21.20, 21,20, 1.234,56, 1,234.56, 1'234.56 or '1 234,5'. A single comma is a decimal comma.
+    Of several separate numbers the first one counts."""
     if raw is None or isinstance(raw, bool):
         return None
     if isinstance(raw, (int, float)):
         return float(raw)
-    text = str(raw).strip().replace(" ", "").replace(" ", "").replace("−", "-")
-    m = re.search(r"[-+]?\d[\d.,]*", text)
+    m = _NUMBER_RE.search(str(raw).replace("\u2212", "-"))
     if not m:
         return None
-    num = m.group(0)
+    num = re.sub(r"[\s'\u2019]", "", m.group(0))
     sign = -1.0 if num.startswith("-") else 1.0
     num = num.lstrip("+-").rstrip(".,")
     if "," in num and "." in num:
@@ -344,7 +352,9 @@ def parse_scale(raw: Any) -> int | None:
 
 _ELEV_RE = re.compile(
     r"(?<![A-Za-z])(?P<label>OKFF|OKFB|FFL|OKRF|OKRD|OKR|SSL|UKRD|UKD|ELEV|EL\.?)?\s*[:=]?\s*"
-    r"(?P<sign>[±+\-−]?)\s*(?P<num>\d+(?:[.,]\d+)?)\s*(?P<unit>mm|cm|m)?(?![A-Za-z])\s*"
+    rf"(?P<sign>[±+\-−]?)\s*(?P<num>\d{{1,3}}(?:(?:[.'’]|{_SPACE})\d{{3}})+,\d+|\d{{1,3}}(?:(?:[,'’]|{_SPACE})\d{{3}})+\.\d+"
+    rf"|[1-9]\d{{0,2}}(?:['’]\d{{3}})+(?!\d)|[1-9]\d{{0,2}}(?:{_SPACE}\d{{3}})+(?=\s*(?:mm|cm|m)\b)"  # a space groups only before a unit
+    r"|\d+(?:[.,]\d+)?)\s*(?P<unit>mm|cm|m)?(?![A-Za-z])\s*"
     r"(?P<abs>ü\.?\s*N\.?\s*H?\.?\s*N\.?|ü\.?\s*M\.?|ü\.?\s*A\.?|NHN|NN|NAP|NGF|IGN69|ODN|AOD|DHHN2016|DHHN92|EVRF2019)?",
     re.IGNORECASE,
 )
@@ -363,6 +373,8 @@ def parse_elevation(raw: Any) -> dict | None:
         if value is None:
             continue
         unit = (m.group("unit") or "m").lower()
+        if unit == "mm" and re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", m.group("num")):
+            value *= 1000  # 3.200 mm are 3200 mm: millimetres have no three decimals
         value = value / 1000.0 if unit == "mm" else value / 100.0 if unit == "cm" else value
         if sign in ("-", "−"):
             value = -value
@@ -424,19 +436,33 @@ def lookup(table: str, raw: Any) -> str | None:
     return None
 
 
+_NEGATED_RE = re.compile(
+    r"\b(?:not|never|non|no longer|(?:is|are|was|were|has|have|did|does|do)n t|nicht|kein|keine|ohne|niet|geen|pas|sans)"
+    r"(?: (?:yet|been|be|fully|formally|officially|finally|noch|mehr|encore))* ?$"
+)
+
+
 def match_phrase(table: str, raw: Any) -> tuple[str | None, str | None]:
     """Find an alias inside free text. Longest alias wins; ties go to the earliest position.
+    A negated alias ("not approved", "not yet approved") rules out its value and every shorter alias inside it.
     Returns (value, matched_alias) or (None, None)."""
     text = " " + normalize_text(raw) + " "
     if not text.strip():
         return None, None
-    best: tuple[int, int, str, str] | None = None
+    found: list[tuple[int, int, str, str]] = []
+    negated: list[tuple[int, int, str]] = []
     for alias, value in _alias_index(table):
         pos = text.find(" " + alias + " ")
-        if pos >= 0:
-            cand = (-len(alias), pos, value, alias)
-            if best is None or cand < best:
-                best = cand
+        while pos >= 0:
+            if _NEGATED_RE.search(text[:pos]):
+                negated.append((pos, pos + len(alias), value))
+            else:
+                found.append((-len(alias), pos, value, alias))
+            pos = text.find(" " + alias + " ", pos + 1)
+    best = min(
+        (f for f in found if not any(f[2] == value or (start <= f[1] and f[1] - f[0] <= end) for start, end, value in negated)),
+        default=None,
+    )
     return (best[2], best[3]) if best else (None, None)
 
 
@@ -552,6 +578,12 @@ def _level_words() -> list[tuple[str, str]]:
     return sorted(pairs, key=lambda p: (-len(p[0]), p[0]))
 
 
+# "Haus 2 OG 3": the 2 counts buildings, not storeys
+_BUILDING_NUMBER_RE = re.compile(
+    r"\b(?:haus|gebaeude|gebaeudeteil|bauteil|bt|bauabschnitt|ba|trakt|block|turm|halle|treppenhaus|aufgang|stiege|fluegel|building|bldg|tower|wing|gebouw|blok|batiment|edificio|bygning) \d{1,3}\b"
+)
+
+
 def _token_number(token: str) -> int | None:
     m = re.fullmatch(r"(\d{1,3})(?:st|nd|rd|th|e|er|te|ste)?", token)
     if m:
@@ -598,6 +630,10 @@ def parse_level_label(raw: Any, *, convention: str = "european") -> dict:
         out.update(code=f"{int(tokens[0]):02d}", rule="number_only", confidence="medium", number=int(tokens[0]))
         return out
 
+    rest = " ".join(_BUILDING_NUMBER_RE.sub(" ", text).split())
+    if re.search(r"\d", rest) or not re.search(r"\d\.\s*[^\W\d]", raw_str):  # "Haus 2.OG" is the 2nd storey of the house
+        text = rest
+    tokens = text.split()
     padded = " " + text + " "
     best = None
     for phrase, cls in _level_words():
@@ -806,7 +842,7 @@ def validate_card(card: Any) -> list[str]:
             if rel[end] not in ref_set:
                 errors.append(f"$.relations[{ri}].{end}: '{rel[end]}' is not a subject ref in this card")
     for where, text in _iter_strings(card):
-        if _EMAIL_RE.search(text):
+        if EMAIL_RE.search(text):
             errors.append(f"{where}: e-mail addresses are not allowed in cards")
         if has_local_path(text):
             errors.append(f"{where}: absolute paths are not allowed in cards")

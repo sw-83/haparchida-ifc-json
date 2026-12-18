@@ -6,7 +6,7 @@ This page explains what happens between an IFC model and the files that `ifc-jso
 
 Vector version: [overview.svg](overview.svg). Raster version: [overview.png](overview.png) (2400 × 1584 pixels).
 
-> **Reading the picture:** solid blue steps run by default (most can be switched off with the flag shown), and dashed blue boxes are optional (`--params`). Everything shown exists in version 0.3.0.
+> **Reading the picture:** solid blue steps run by default (most can be switched off with the flag shown), and dashed blue boxes are optional (`--params`). Everything shown exists in version 0.4.0.
 
 ---
 
@@ -22,7 +22,7 @@ flowchart TD
     E --> F["5 Atlas, chunks, graph"]
     F --> G["6 Bidirectional round-trip audit"]
     G --> H{"any difference?"}
-    H -- no --> I["PASS_SEMANTIC_LOSSLESS<br/>or PASS_BIDIRECTIONAL_LOSSLESS"]
+    H -- no --> I["PASS_SEMANTIC_LOSSLESS<br/>or PASS_BIDIRECTIONAL_LOSSLESS<br/>(PASS_WITH_OMISSIONS if objects<br/>or relations are missing)"]
     H -- yes --> J["NEEDS_CONVERTER_REVIEW<br/>each difference is listed"]
 ```
 
@@ -45,7 +45,7 @@ flowchart TD
 
 `00_manifest.json` accounts for every STEP entity of the source file, so nothing is dropped without notice. Property and quantity values keep the units of the source model; the manifest records the model's unit scale, material properties, and any applied neutral parameter catalog.
 
-**Vendor-neutral parameters (`--params`).** External or non-IFC parameters (such as LCA carbon values, 5D costs, room-book rules, or AI review notes) can be supplied in a `.json`, `.yaml`, or `.csv` sidecar using an ISO 23386 / bSDD-aligned entry (`value`, `unit`, `data_type`, `standard_uri`, `standard_code`, `source`, `sync_to_ifc`). Rules match elements by `global_id`, `ifc_class` (including `*StandardCase` / `*ElementedCase` subtypes), `storey`, `material`, `type_name`, `discipline`, `tag`, or `name`. Entries with `sync_to_ifc: true` are written into `IfcPropertySet` on rebuild (and overrides record `original_ifc_value`); entries with `sync_to_ifc: false` stay in JSON, Markdown and RAG chunks without entering the IFC file.
+**Vendor-neutral parameters (`--params`).** External or non-IFC parameters (such as LCA carbon values, 5D costs, room-book rules, or AI review notes) can be supplied in a `.json`, `.yaml`, or `.csv` sidecar using an ISO 23386 / bSDD-aligned entry (`value`, `unit`, `data_type`, `standard_uri`, `standard_code`, `source`, `sync_to_ifc`). Rules match elements by `global_id`, `ifc_class` (including `*StandardCase` / `*ElementedCase` subtypes), `storey`, `material`, `type_name`, `discipline`, `tag`, or `name`. A CSV row must fill one of these match columns, with `*` for every element. Entries with `sync_to_ifc: true` are written into `IfcPropertySet` on rebuild (and overrides record `original_ifc_value`); entries with `sync_to_ifc: false` stay in JSON, Markdown and RAG chunks without entering the IFC file.
 
 ---
 
@@ -64,7 +64,7 @@ flowchart TD
     C --> D2["Direction 2 (Neutral JSON → IFC)<br/>sync_to_ifc=true parameters & overrides present,<br/>sync_to_ifc=false parameters isolated (no leak),<br/>zero phantom entities"]
     D1 --> E{"any difference?"}
     D2 --> E
-    E -- no --> P["PASS_SEMANTIC_LOSSLESS (native)<br/>or PASS_BIDIRECTIONAL_LOSSLESS (with neutral params)"]
+    E -- no --> P["PASS_SEMANTIC_LOSSLESS (native)<br/>or PASS_BIDIRECTIONAL_LOSSLESS (with neutral params)<br/>or PASS_WITH_OMISSIONS (missing parts are listed)"]
     E -- yes --> N["verdict NEEDS_CONVERTER_REVIEW"]
     N --> L["each difference goes to slug.roundtrip_errors.jsonl<br/>with direction, stage_to_review, diagnosis<br/>and a prompt you can give to an LLM"]
 ```
@@ -73,7 +73,7 @@ Here `slug` is the file name of the model without `.ifc`. The report is also wri
 
 What a pass means: the reconstructed IFC passes EXPRESS schema validation, every semantic element, attribute, container, property, quantity, material, thickness, classification and relation modeled by the converter survives the trip, and every declared neutral parameter either syncs into IFC or stays isolated in JSON as configured. It does not check geometry. The reconstructed file also uses a placeholder owner history instead of the original one.
 
-The public models in `benchmarks/BENCHMARK_REPORT.md` (FZK-Haus, Duplex Apartment, Schependomlaan) pass with 0 EXPRESS schema errors and 0 recorded discrepancies.
+The public models in `benchmarks/BENCHMARK_REPORT.md` (FZK-Haus, Duplex Apartment, Schependomlaan) pass with 0 EXPRESS schema errors and 0 recorded discrepancies. Their rebuilt files lack the wall connections (`IfcRelConnectsPathElements`), so the verdict is `PASS_WITH_OMISSIONS`.
 
 ---
 

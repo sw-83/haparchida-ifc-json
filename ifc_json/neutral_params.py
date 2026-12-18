@@ -11,13 +11,27 @@ onto compact element records independently of EXPRESS schemas, with explicit pro
 from __future__ import annotations
 
 import csv
+import io
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 
 VALID_NEUTRAL_SOURCES = {"neutral_injected", "neutral_override", "ai_enriched", "external_schedule", "user"}
+_TEXT_TYPES = {"string", "str", "text", "label"}
+_NUMBER_RE = re.compile(r"-?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_MATCH_COLUMNS = {
+    "match_global_id": "global_id",
+    "match_ifc_class": "ifc_class",
+    "match_storey": "storey",
+    "match_name": "name",
+    "match_tag": "tag",
+    "match_type_name": "type_name",
+    "match_material": "material",
+    "match_discipline": "discipline",
+}
 
 
 def _infer_data_type(val: Any) -> str:
@@ -54,17 +68,32 @@ def _coerce_csv_value(raw: str, data_type: str | None) -> Any:
             return json.loads(s)
         except Exception:
             return [x.strip() for x in s.split(";") if x.strip()]
-    # Auto-detect simple scalars when data_type is omitted
+    if dt in _TEXT_TYPES:
+        return s
+    # Auto-detect simple scalars when data_type is omitted. "007" is a code and "nan" a word, not a number.
     if s.lower() in ("true", "false"):
         return s.lower() == "true"
+    if _NUMBER_RE.fullmatch(s):
+        return float(s) if set(s) & set(".eE") else int(s)
+    return s
+
+
+def _read_csv(path: Path) -> list[tuple[int, dict[str, str]]]:
+    """(line number, row) of a parameter CSV; comma, semicolon or tab, with or without byte order mark."""
+    data = path.read_bytes()
     try:
-        return int(s)
-    except ValueError:
-        pass
-    try:
-        return float(s)
-    except ValueError:
-        return s
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    header = next((line for line in text.splitlines() if line.strip()), "")
+    delimiter = max(",;\t", key=header.count)
+    reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter)
+    out = []
+    for row in reader:
+        clean = {str(k).strip(): (v or "").strip() for k, v in row.items() if isinstance(k, str) and not isinstance(v, list)}
+        if any(clean.values()):
+            out.append((reader.line_num, clean))
+    return out
 
 
 def load_neutral_param_rules(path: str | Path) -> list[dict[str, Any]]:
@@ -78,12 +107,13 @@ def load_neutral_param_rules(path: str | Path) -> list[dict[str, Any]]:
     `match_global_id, match_ifc_class, match_storey, match_name, match_tag, match_type_name,
      match_material, match_discipline, group, name, value, unit, data_type, source,
      standard_uri, standard_code, sync_to_ifc, ifc_pset_target, override_pset, override_property, reason`
+    A CSV rule needs a match column; `*` in one of them means every element.
     """
     p = Path(path)
     suffix = p.suffix.lower()
 
     if suffix == ".json":
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
         rules = raw.get("parameters", []) if isinstance(raw, dict) else raw
         if not isinstance(rules, list):
             raise ValueError(f"Expected list or {{'parameters': [...]}} in {p}")
@@ -92,7 +122,7 @@ def load_neutral_param_rules(path: str | Path) -> list[dict[str, Any]]:
     if suffix in (".yaml", ".yml"):
         import yaml
 
-        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(p.read_text(encoding="utf-8-sig"))
         rules = raw.get("parameters", []) if isinstance(raw, dict) else raw
         if not isinstance(rules, list):
             raise ValueError(f"Expected list or {{'parameters': [...]}} in {p}")
@@ -100,52 +130,43 @@ def load_neutral_param_rules(path: str | Path) -> list[dict[str, Any]]:
 
     if suffix == ".csv":
         rules_out: list[dict[str, Any]] = []
-        with p.open("r", encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                match: dict[str, str] = {}
-                for col, mkey in (
-                    ("match_global_id", "global_id"),
-                    ("match_ifc_class", "ifc_class"),
-                    ("match_storey", "storey"),
-                    ("match_name", "name"),
-                    ("match_tag", "tag"),
-                    ("match_type_name", "type_name"),
-                    ("match_material", "material"),
-                    ("match_discipline", "discipline"),
-                ):
-                    v = (row.get(col) or "").strip()
-                    if v:
-                        match[mkey] = v
-                dt = (row.get("data_type") or "").strip() or None
-                val = _coerce_csv_value(row.get("value") or "", dt)
-                sync_raw = (row.get("sync_to_ifc") or "true").strip().lower()
-                sync_to_ifc = sync_raw not in ("false", "0", "no", "nein")
-                overrides_ifc = None
-                if (row.get("override_pset") or "").strip() and (row.get("override_property") or "").strip():
-                    overrides_ifc = {
-                        "pset": row["override_pset"].strip(),
-                        "property": row["override_property"].strip(),
-                    }
-                rules_out.append(
-                    _normalize_rule(
-                        {
-                            "match": match,
-                            "group": (row.get("group") or "Neutral_Parameters").strip(),
-                            "name": (row.get("name") or "").strip(),
-                            "value": val,
-                            "unit": (row.get("unit") or "").strip() or None,
-                            "data_type": dt,
-                            "source": (row.get("source") or "").strip() or None,
-                            "standard_uri": (row.get("standard_uri") or "").strip() or None,
-                            "standard_code": (row.get("standard_code") or "").strip() or None,
-                            "sync_to_ifc": sync_to_ifc,
-                            "ifc_pset_target": (row.get("ifc_pset_target") or "").strip() or None,
-                            "overrides_ifc": overrides_ifc,
-                            "reason": (row.get("reason") or "").strip() or None,
-                        }
-                    )
+        for line, row in _read_csv(p):
+            stated = {mkey: row[col] for col, mkey in _MATCH_COLUMNS.items() if row.get(col)}
+            match = {mkey: v for mkey, v in stated.items() if v != "*"}
+            if not stated:
+                raise ValueError(
+                    f"{p.name}, line {line}: the rule names no element. Fill one of the columns {', '.join(_MATCH_COLUMNS)}, "
+                    "or write * in one of them for every element."
                 )
+            dt = (row.get("data_type") or "").strip() or None
+            val = _coerce_csv_value(row.get("value") or "", dt)
+            sync_raw = (row.get("sync_to_ifc") or "true").strip().lower()
+            sync_to_ifc = sync_raw not in ("false", "0", "no", "nein")
+            overrides_ifc = None
+            if (row.get("override_pset") or "").strip() and (row.get("override_property") or "").strip():
+                overrides_ifc = {
+                    "pset": row["override_pset"].strip(),
+                    "property": row["override_property"].strip(),
+                }
+            rules_out.append(
+                _normalize_rule(
+                    {
+                        "match": match,
+                        "group": (row.get("group") or "Neutral_Parameters").strip(),
+                        "name": (row.get("name") or "").strip(),
+                        "value": val,
+                        "unit": (row.get("unit") or "").strip() or None,
+                        "data_type": dt,
+                        "source": (row.get("source") or "").strip() or None,
+                        "standard_uri": (row.get("standard_uri") or "").strip() or None,
+                        "standard_code": (row.get("standard_code") or "").strip() or None,
+                        "sync_to_ifc": sync_to_ifc,
+                        "ifc_pset_target": (row.get("ifc_pset_target") or "").strip() or None,
+                        "overrides_ifc": overrides_ifc,
+                        "reason": (row.get("reason") or "").strip() or None,
+                    }
+                )
+            )
         return rules_out
 
     raise ValueError(f"Unsupported neutral parameter file format: {p.suffix} (use .json, .yaml, or .csv)")
@@ -157,6 +178,8 @@ def _normalize_rule(rule: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"Neutral parameter rule missing required 'name': {rule!r}")
     group = str(rule.get("group") or "Neutral_Parameters").strip()
     val = rule.get("value")
+    if str(rule.get("data_type") or "").lower() in _TEXT_TYPES and isinstance(val, (int, float)):
+        val = str(val)
     overrides_ifc = rule.get("overrides_ifc")
     source = str(rule.get("source") or ("neutral_override" if overrides_ifc else "neutral_injected")).strip()
     if source not in VALID_NEUTRAL_SOURCES:
@@ -231,6 +254,13 @@ def _element_matches(el: dict[str, Any], match: dict[str, Any]) -> bool:
     return True
 
 
+def _ifc_value(slot: Any) -> Any:
+    """Value of the source IFC, also when an earlier rule has already replaced it."""
+    if not isinstance(slot, dict):
+        return slot
+    return slot.get("original_ifc_value") if slot.get("source") == "neutral_override" else slot.get("value")
+
+
 def apply_neutral_parameters(
     compact_doc: dict[str, Any],
     rules: list[dict[str, Any]],
@@ -273,12 +303,7 @@ def apply_neutral_parameters(
             if ov and ov.get("pset") and ov.get("property"):
                 t_pset = str(ov["pset"])
                 t_prop = str(ov["property"])
-                orig_val = None
-                orig_slot = (el.get("properties") or {}).get(t_pset, {}).get(t_prop)
-                if isinstance(orig_slot, dict):
-                    orig_val = orig_slot.get("value")
-                elif orig_slot is not None:
-                    orig_val = orig_slot
+                orig_val = _ifc_value((el.get("properties") or {}).get(t_pset, {}).get(t_prop))
                 entry["source"] = "neutral_override"
                 entry["overrides_ifc"] = {
                     "pset": t_pset,
@@ -298,7 +323,7 @@ def apply_neutral_parameters(
                 t_pset = rule["ifc_pset_target"]
                 existing = (el.get("properties") or {}).get(t_pset, {}).get(name)
                 if existing is not None:
-                    orig_val = existing.get("value") if isinstance(existing, dict) else existing
+                    orig_val = _ifc_value(existing)
                     entry["source"] = "neutral_override"
                     entry["overrides_ifc"] = {
                         "pset": t_pset,
